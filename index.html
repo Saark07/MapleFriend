@@ -446,10 +446,11 @@ function readTitleAt(img, b, base) {
 function matchName(read, names) {
   const t = read.text.trim();
   if (!t || read.total < 2) return null;
-  if (!t.includes("?")) return names.includes(t) ? t : null;
+  if (names.includes(t)) return t;
   if (read.known < 0.6 * read.total) return null;
-  const esc = (s) => s.replace(/[.*+^${}()|[\]\\]/g, "\\$&");
-  const re = new RegExp("^" + t.split("?").map(esc).join(".{0,3}") + "$");
+  // Capital I and small l are the same shape in this font, so either may stand for the other.
+  const re = new RegExp("^" + [...t].map(c => c === "?" ? ".{0,3}" : c === "l" || c === "I" ? "[lI]"
+    : c.replace(/[.*+^${}()|[\]\\]/g, "\\$&")).join("") + "$");
   const hits = names.filter(n => re.test(n));
   return hits.length === 1 ? hits[0] : null;
 }
