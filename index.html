@@ -1,0 +1,927 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MapleFriend Web</title>
+<meta name="description" content="EXP per hour and time to the next level for MapleStory Classic, read from a shared game window. Everything stays in this browser tab.">
+<style>
+:root{color-scheme:dark;--bg:#0b1220;--panel:#121b2e;--line:#22304d;--ink:#f5f7fb;--mute:#9aa7c0;--gold:#ffc65c;--green:#7ddc8a;--red:#ff8f8f}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Segoe UI",system-ui,sans-serif;overflow-x:clip}
+main{max-width:980px;margin:0 auto;padding:24px 16px 48px}
+h1{font-size:36px;line-height:1.05;margin:0 0 6px}
+h1 span{color:var(--gold)}
+p{margin:0 0 12px;color:var(--mute);max-width:68ch}
+button{font:inherit;font-size:16px;min-height:44px;padding:0 18px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+button.main{background:var(--gold);color:#1b1404;border:0;font-weight:700}
+button:disabled{opacity:.5;cursor:default}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px;margin-top:18px}
+#stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px}
+.big{font-size:40px;font-weight:700;line-height:1.1}
+.lbl{color:var(--mute);font-size:14px}
+.eta{color:var(--gold)}
+#status{margin-top:12px;font-size:14px;color:var(--mute)}
+#status.bad{color:var(--red)}
+#hud{image-rendering:pixelated;width:100%;max-width:520px;border-radius:6px;border:1px solid var(--line);background:#000;display:block;margin-top:8px}
+.chips button{min-height:36px;padding:0 12px}
+.chips button[aria-pressed=true]{background:var(--gold);color:#1b1404;border-color:var(--gold)}
+details{margin-top:18px}
+summary{cursor:pointer;color:var(--mute)}
+ol{color:var(--mute);padding-left:20px}
+#mini{font:14px/1.35 "Segoe UI",system-ui,sans-serif;color:var(--ink);background:var(--bg);padding:10px 12px}
+#mini b{font-size:18px}
+#mini .eta{font-size:13px}
+@media(prefers-reduced-motion:no-preference){button{transition:background .15s}}
+</style>
+</head>
+<body>
+<main>
+  <h1>Maple<span>Friend</span> Web</h1>
+  <p>EXP per hour, time to the next level and mesos per hour, read from your game window while you play. Share the MapleStory window once, and keep this tab open. Nothing leaves your computer: the picture is read inside this tab only.</p>
+
+  <div class="row">
+    <button class="main" id="start">Share the game window</button>
+    <button id="stop" disabled>Stop</button>
+    <button id="pip" disabled title="A small window that stays on top of the game">Floating window</button>
+    <button id="reset" disabled>Start counting again</button>
+  </div>
+
+  <section class="card" aria-live="polite">
+    <div id="stats">
+      <div><div class="lbl">EXP per hour</div><div class="big" id="rate">—</div><div class="lbl" id="pctRate"></div></div>
+      <div><div class="lbl">Next level</div><div class="big eta" id="eta">—</div></div>
+      <div><div class="lbl">Now</div><div class="big" id="now">—</div></div>
+    </div>
+    <div id="session" class="lbl" style="margin-top:8px"></div>
+    <div style="margin-top:16px"><div class="lbl">Mesos per hour</div><div class="big" id="mesoRate">—</div>
+      <div class="lbl" id="mesoInfo">Open your inventory (I) in the game to count mesos.</div></div>
+    <div id="status">Not started.</div>
+  </section>
+
+  <section class="card" id="prices">
+    <div class="lbl">Item prices</div>
+    <input id="q" type="search" placeholder="Type an item name, e.g. orange potion" autocomplete="off"
+           style="width:100%;margin-top:6px;font:inherit;font-size:16px;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink)">
+    <div id="sugg" class="row" style="margin-top:8px"></div>
+    <div id="item" hidden style="margin-top:12px">
+      <div style="font-size:20px;font-weight:700" id="iName"></div>
+      <div class="big" id="iPrice" style="font-size:32px"></div>
+      <div class="lbl" id="iNote"></div>
+      <div class="lbl" id="iMore" style="margin-top:6px"></div>
+    </div>
+    <div class="lbl" id="pInfo" style="margin-top:10px;font-size:13px">Loading prices…</div>
+  </section>
+
+  <section class="card">
+    <div class="lbl">Average over the last</div>
+    <div class="row chips" id="chips" style="margin-top:6px"></div>
+    <p style="margin-top:8px;font-size:14px">Short reacts fast but jumps around. Long is steady.</p>
+  </section>
+
+  <details>
+    <summary>How to use it, and what to do if it doesn't work</summary>
+    <ol>
+      <li>Use Chrome or Edge. Run the game in a window or borderless, at its normal size (not stretched).</li>
+      <li>Press <b>Share the game window</b>, pick the MapleStory window (or your whole screen), and press Share.</li>
+      <li>Press <b>Floating window</b> to keep the numbers on top of the game. Keep this tab open; it can be in the background.</li>
+      <li>If it says it can't find the EXP bar: check the game isn't stretched or scaled, and that the EXP bar at the bottom is visible.</li>
+    </ol>
+    <p>What the page is reading from the game right now:</p>
+    <canvas id="hud" width="170" height="24" style="width:340px;height:48px;image-rendering:pixelated" aria-label="What is being read from the game"></canvas>
+    <p id="tipDebug" style="font-size:14px">Rest the mouse on an item in the game to see its price here and in the floating window.</p>
+    <p>Troubleshooting: load a screenshot of the game to see what this page reads from it.</p>
+    <input type="file" id="shot" accept="image/*">
+    <pre id="shotout" style="white-space:pre-wrap;color:var(--mute)"></pre>
+  </details>
+</main>
+
+<div id="miniHome" hidden><div id="mini"><div><b id="mRate">—</b> <span id="mPct" class="eta"></span></div><div class="eta" id="mEta"></div><div class="lbl" id="mNow"></div><div class="eta" id="mMeso"></div><div id="mHover" style="font-weight:700;color:var(--gold);margin-top:2px"></div><div id="mStatus" class="lbl" style="color:#f59e7a;font-size:12px" hidden></div></div></div>
+
+<script>
+{
+// ---------------------------------------------------------------- game data
+// EXP needed for each level, 1..89 (MapleStory Classic)
+const EXP_TABLE = [0,
+  15,34,57,92,135,372,560,840,1242,1716,
+  2360,3216,4200,5460,7050,8840,11040,13716,16680,20216,
+  24402,28980,34320,40512,47216,54900,63666,73080,83720,95700,
+  108480,122760,138666,155540,174216,194832,216600,240500,266682,294216,
+  324240,356916,391160,428280,468450,510420,555680,604416,655200,709716,
+  748608,789631,832902,878545,926689,977471,1031036,1087536,1147132,1209994,
+  1276301,1346242,1420016,1497832,1579913,1666492,1757815,1854143,1955750,2062925,
+  2175973,2295216,2420993,2553663,2693603,2841212,2996910,3161140,3334370,3517093,
+  3709829,3913127,4127566,4353756,4592341,4844001,5109452,5389449,5684790];
+
+// The status bar's "EXP. 152,472 [57.17%]" pixel font: each character is always exactly these
+// pixels (rows joined by "/", "#" = text pixel). Same table as trackers.py.
+const GLYPHS = {
+  ".#....#/#.#..#./.#..#../...#.../..#..#./.#..#.#/#....#.": "%",
+  ".#/#.": ",", "#": ".",
+  ".###./#...#/#...#/#...#/#...#/#...#/.###.": "0",
+  ".#/##/.#/.#/.#/.#/.#": "1",
+  ".###./#...#/....#/...#./..#../.#.../#####": "2",
+  ".###./#...#/....#/..##./....#/#...#/.###.": "3",
+  "...#./..##./.#.#./#..#./#####/...#./...#.": "4",
+  "#####/#..../#..../.###./....#/#...#/.###.": "5",
+  ".###./#...#/#..../####./#...#/#...#/.###.": "6",
+  "#####/....#/....#/....#/...#./..#../..#..": "7",
+  ".###./#...#/#...#/.###./#...#/#...#/.###.": "8",
+  ".###./#...#/#...#/.####/....#/#...#/.###.": "9",
+};
+const EXP_RE = /(\d{1,3}(?:,\d{3})*) (\d{1,2}\.\d{2})%/;
+
+// ---------------------------------------------------------------- pixel reading
+// lows: Uint8Array of min(r,g,b) per pixel, width w. Reads the band of rows [y0, y0+h).
+function readBand(lows, w, x0, x1, y0, h, cut) {
+  const cols = new Uint8Array(x1 - x0);
+  for (let y = y0; y < y0 + h; y++) {
+    const r = y * w;
+    for (let x = x0; x < x1; x++) if (lows[r + x] > cut) cols[x - x0] = 1;
+  }
+  let s = "", pos = [], prev = null;
+  for (let x = x0; x < x1;) {
+    if (!cols[x - x0]) { x++; continue; }
+    const a = x;
+    while (x < x1 && cols[x - x0]) x++;
+    let ch = "?", top = -1;
+    if (x - a <= 7) {                      // digits are 5 wide, "%" 7: skip wider shapes
+      const rows = [];
+      for (let y = y0; y < y0 + h; y++) {
+        let line = "";
+        for (let i = a; i < x; i++) line += lows[y * w + i] > cut ? "#" : ".";
+        if (line.includes("#")) rows.push([y, line]);
+      }
+      // trim to the glyph's own rows (keep inner empty rows)
+      const key = rows.length ? rowsBetween(lows, w, a, x, rows[0][0], rows[rows.length - 1][0], cut) : "";
+      ch = GLYPHS[key] || "?";
+      top = rows.length ? rows[0][0] : -1;
+    }
+    if (prev !== null && a - prev > 3) { s += " "; pos.push(null); }
+    s += ch; pos.push({ a, b: x, top }); prev = x;
+  }
+  return { s, pos };
+}
+function rowsBetween(lows, w, a, b, yt, yb, cut) {
+  const out = [];
+  for (let y = yt; y <= yb; y++) {
+    let line = "";
+    for (let i = a; i < b; i++) line += lows[y * w + i] > cut ? "#" : ".";
+    out.push(line);
+  }
+  return out.join("/");
+}
+function toLows(data) {                    // ImageData.data -> min(r,g,b) per pixel
+  const n = data.length >> 2, lows = new Uint8Array(n);
+  for (let i = 0, j = 0; i < n; i++, j += 4) {
+    const r = data[j], g = data[j + 1], b = data[j + 2];
+    lows[i] = r < g ? (r < b ? r : b) : (g < b ? g : b);
+  }
+  return lows;
+}
+
+// Find the EXP text anywhere in a frame: scan 10-row bands from the bottom up.
+function locate(img) {
+  const lows = toLows(img.data);
+  // white text normally; ~100 grey when a game dialog dims the screen
+  return locateAt(lows, img.width, img.height, 190) || locateAt(lows, img.width, img.height, 85);
+}
+function locateAt(lows, w, h, cut) {
+  for (let y0 = h - 10; y0 >= 0; y0--) {
+    // quick reject: the band needs some text-bright pixels
+    let white = 0;
+    for (let x = 0; x < w; x += 2) if (lows[(y0 + 5) * w + x] > cut) { white++; if (white > 6) break; }
+    if (white <= 6) continue;
+    const { s, pos } = readBand(lows, w, 0, w, y0, 10, cut);
+    const m = EXP_RE.exec(s);
+    if (!m) continue;
+    // The number always starts at the same spot: its first digit's cell is at cx+66 (a "1" is
+    // narrower and starts one pixel later), cx = the status bar's centre.
+    const first = pos[m.index];
+    const cx = first.a - 66 - (m[1][0] === "1" ? 1 : 0);
+    return { textTop: first.top, cx, value: +m[1].replace(/,/g, ""), pct: +m[2] };
+  }
+  return null;
+}
+
+// Read the EXP text and bar at a known spot (cheap: a ~170 x 34 crop).
+function readAt(img, a) {
+  // crop origin: (cx + 36, textTop - 4); text rows at y 2..12, bar rows at y 18..22
+  const { width: w, data } = img;
+  const lows = toLows(data);
+  let max = 0;
+  for (let y = 2; y < 12; y++) for (let x = 0; x < w; x++) if (lows[y * w + x] > max) max = lows[y * w + x];
+  const cut = Math.max(60, 0.75 * max);    // relative: works when a game dialog dims the screen
+  const { s } = readBand(lows, w, 0, w, 2, 10, cut);
+  const m = EXP_RE.exec(s);
+  // yellow bar: cx+41 .. cx+157 (116 px); in the crop x 5..121, rows 18..22
+  let best = 0;
+  for (let y = 18; y < 22; y++) {
+    let n = 0;
+    for (let x = 5; x < 121; x++) {
+      const j = (y * w + x) * 4, r = data[j], g = data[j + 1], b = data[j + 2];
+      if (r > 60 && g > 60 && b < 0.45 * Math.min(r, g)) n++;
+    }
+    if (n > best) best = n;
+  }
+  const fill = best / 116 * 100;
+  return m ? { value: +m[1].replace(/,/g, ""), pct: +m[2], fill, text: s } : { fill, text: s };
+}
+
+// Level from EXP and %: value / pct = this level's size, which matches one row of the table.
+function levelOf(value, pct) {
+  if (pct < 0.5) return null;
+  const need = value / (pct / 100), tol = 0.006 / pct + 0.002;
+  for (let L = 1; L < EXP_TABLE.length; L++)
+    if (Math.abs(EXP_TABLE[L] - need) <= tol * EXP_TABLE[L]) return L;
+  return null;
+}
+
+// ---------------------------------------------------------------- mesos (inventory)
+// The inventory's mesos sit in a white field 143 x 14 px, drawn in a 5x8 pixel font (dark digits
+// on white). Shapes: rows joined by "/", "#" = dark pixel. The shared video is colour-subsampled,
+// which softens coloured edges, so the field search and the digit match both allow a little slack.
+const MGLYPHS = {
+  ".###./#...#/#...#/#...#/#...#/#...#/#...#/.###.": "0",
+  ".#./##./.#./.#./.#./.#./.#./###": "1",
+  ".###./#...#/....#/...#./..#../.#.../#..../#####": "2",
+  ".###./#...#/....#/..##./....#/....#/#...#/.###.": "3",
+  "...#./..##./.#.#./#..#./#####/...#./...#./...#.": "4",
+  "#####/#..../#..../####./....#/....#/#...#/.###.": "5",
+  "..##./.#.../#..../####./#...#/#...#/#...#/.###.": "6",
+  "#####/....#/...#./...#./..#../..#../.#.../.#...": "7",
+  ".###./#...#/#...#/.###./#...#/#...#/#...#/.###.": "8",
+  ".###./#...#/#...#/#...#/.####/....#/...#./.##..": "9",
+  ".#/.#/.#/#.": ",",
+};
+const MF_W = 143, MF_H = 14;
+// white: the field is ~255; the inventory panel around it is ~195-210
+const isWhite = (d, j) => d[j] >= 212 && d[j + 1] >= 212 && d[j + 2] >= 212;
+
+// Find the mesos field: a ~143 px run of white that stays white for ~14 rows, with a non-white edge
+// above and below. Returns {x, y, w, h}.
+function findMesoField(img) {
+  const { width: W, height: H, data: d } = img;
+  const wh = (x, y) => isWhite(d, (y * W + x) * 4);
+  for (let y = 1; y < H - MF_H - 2; y++) {
+    let x = 0;
+    while (x < W) {
+      if (!wh(x, y)) { x++; continue; }
+      const x0 = x;
+      while (x < W && wh(x, y)) x++;
+      const w = x - x0;
+      if (w < MF_W - 2 || w > MF_W + 2) continue;
+      const c1 = x0 + 6, c2 = x0 + 20;                       // left part: the digits are right-aligned
+      if (wh(c1, y - 1) || wh(c2, y - 1)) continue;          // must be the top edge
+      let h = 0;
+      while (h < MF_H + 3 && wh(c1, y + h) && wh(c2, y + h)) h++;
+      if (h < MF_H - 2 || h > MF_H + 1) continue;
+      const f = { x: x0, y, w, h };
+      if (readMesoField(img, f) != null) return f;
+    }
+  }
+  return null;
+}
+
+// Closest template of the same size, if it differs in at most 2 pixels and no other is as close.
+function nearGlyph(shape) {
+  let best = null, bd = 3, tie = false;
+  for (const [k, ch] of Object.entries(MGLYPHS)) {
+    if (k.length !== shape.length) continue;
+    let dd = 0;
+    for (let i = 0; i < k.length && dd < 3; i++) if (k[i] !== shape[i]) dd++;
+    if (dd < bd) { bd = dd; best = ch; tie = false; } else if (dd === bd) tie = true;
+  }
+  return tie ? null : best;
+}
+
+// Read the number in field f (offsets relative to img). Returns null unless it is a clean "123,456,789".
+function readMesoField(img, f) {
+  const { width: W, data: d } = img;
+  const y0 = f.y, rowsN = f.h, x1 = f.x + f.w;   // only the field's own rows: its border can look dark
+  const dark = (x, yy) => { const j = (yy * W + x) * 4; return Math.max(d[j], d[j + 1], d[j + 2]) < 110; };
+  let s = "";
+  for (let x = f.x + 2; x < x1 - 2;) {
+    let any = false;
+    for (let k = 0; k < rowsN && !any; k++) any = dark(x, y0 + k);
+    if (!any) { x++; continue; }
+    const a = x;
+    for (;;) {
+      let col = false;
+      for (let k = 0; k < rowsN && !col; k++) col = dark(x, y0 + k);
+      if (!col || x >= x1 - 2) break;
+      x++;
+    }
+    const rows = [];
+    for (let k = 0; k < rowsN; k++) {
+      let r = "";
+      for (let c = a; c < x; c++) r += dark(c, y0 + k) ? "#" : ".";
+      rows.push(r);
+    }
+    const nz = rows.map((r, i) => r.includes("#") ? i : -1).filter(i => i >= 0);
+    const shape = rows.slice(nz[0], nz[nz.length - 1] + 1).join("/");
+    const ch = MGLYPHS[shape] || nearGlyph(shape);
+    if (!ch) return null;
+    s += ch;
+  }
+  if (!/^\d{1,3}(,\d{3})*$/.test(s)) return null;
+  return +s.replace(/,/g, "");
+}
+
+// ---------------------------------------------------------------- hover: tooltip titles
+// An item tooltip starts with a light-blue "•" (85,204,255; a 5x5 diamond), then the name in a
+// white bold font. The text starts 5 px right of the dot; its baseline is 3 px below the dot.
+// Letters are matched by their exact shape (luma >= 230, trimmed to their own rows), keyed by
+// "<rows above/below the baseline>|<shape>". A letter that breaks into two pieces (like "h") is
+// keyed "<piece1>~<gap>~<piece2>". The table is learned from labelled samples (see CLAUDE.md).
+// TGLYPHS-BEGIN
+const TGLYPHS = {
+  "0|##/##": ".",
+  "0|##/##/../../../../##/##": ":",
+  "0|######../#######./##....##/##....#./######../#######./##....##/##....##/#######./######..": "B",
+  "0|....#../..#####/.#....#/.#...../##...../##...../.#...../.#....#/..#####/...##..": "C",
+  "0|#####.../######../##....#./##....#./##....##/##....##/##....#./##....#./######../#####...": "D",
+  "0|#######/#######/##...../##...../#######/#######/##...../##...../#######/#######": "E",
+  "0|....##.../..######./.#.....#./.#......./##......./##...####/.#...####/.#.....##/..#####../....#....": "G",
+  "0|##....##/##....##/##....##/##....##/########/########/##....##/##....##/##....##/##....##": "H",
+  "0|##...../##...../##...../##...../##...../##...../##...../##...../#######/#######": "L",
+  "0|##...../##...../##...../##...../##...../##...../#######/#######": "L",
+  "0|###.....###/###.....###/##.#...#.##/##.#...#.##/##.#...#.##/##..#.#..##/##..#.#..##/##..###..##/##...#...##/##...#...##": "M",
+  "0|....#..../..#####../.#.....#./.#.....#./##.....##/##.....##/.#.....#./.#.....#./..#####../....#....": "O",
+  "0|#####../######./##...##/##...##/######./#####../##...../##...../##...../##.....": "P",
+  "0|######../#######./##....##/##....#./#######./#####.../##...#../##...##./##....#./##.....#": "R",
+  "0|...#.../.#####./##...#./.#...../.####../...###./.....##/.#...##/.#####./...#...": "S",
+  "0|#....#....#/#...###...#/#...###...#/#...#.#...#/##..#.#..##/.#.#...#.#./.#.#...#.#./.###...###./.###...###./..#.....##.": "W",
+  "0|.##../####./...##/...##/#..##/#..##/###.#/.#..#": "a",
+  "0|##...../##...../##...../######./##...#./##...##/##...##/##...#./######./##.....": "b",
+  "0|...#./.####/.#..#/##.../##.../.#..#/.####/...#.": "c",
+  "0|.....##/.....##/.....##/.######/.#...##/##...##/##...##/.#...##/.######/.....##": "d",
+  "0|...#.../.#####./.#...#./######./#######/.#...../.#####./...#...": "e",
+  "0|...#./.##../#####/#####/.##../.##../.##../.##../.##../.##..": "f",
+  "-3|.....##/.###.##/.#...##/##...##/##...##/.#...##/.###.##/.....##/##...#./.#####./..##...": "g",
+  "0|##/##/##/##/##/##/##/##/##/##~1~0|.#../###./..##/..##/..##/..##/..##/..##": "h",
+  "0|##/../##/##/##/##/##/##/##/##": "i",
+  "0|##..../##..../##..../##..#./##.#../####../##.#../##..#./##..#./##...#": "k",
+  "0|##/##/##/##/##/##/##/##/##/##": "l",
+  "0|##.....#../#####.###./##..##..##/##..##..##/##..##..##/##..##..##/##..##..##/##..##..##": "m",
+  "0|##..#../######./##...##/##...##/##...##/##...##/##...##/##...##": "n",
+  "0|...#.../.#####./.#...#./##...##/##...##/.#...#./.#####./...#...": "o",
+  "0|##../####/##../##../##../##../##../##..": "r",
+  "0|..##../.####./##..../.##.../....#./....##/.####./..##..": "s",
+  "0|.##../#####/#####/.##../.##../.##../.##../..##./...#.": "t",
+  "0|##...##/##...##/##...##/##...##/##...##/##...##/.######/..#..##": "u",
+  "0|#.....#/.#...#./.#...#./.#...#./..#.#../..###../...#.../...#...": "v",
+  "0|#....#/.#..#./....../..##../..##../....../.#..#./#....#": "x",
+};
+// TGLYPHS-END
+const TLUMA = 230 * 1000;
+const isDot = (d, j) => { const r = d[j], g = d[j + 1], b = d[j + 2];
+  return b > 175 && g > 120 && b - r > 60 && g - r > 40 && r < 150; };
+
+// The "•" dots in the picture: [{x0, x1, y0, y1}], top to bottom, left to right.
+function findDots(img) {
+  const { width: W, height: H, data: d } = img, out = [];
+  for (let y = 2; y < H - 2; y += 2) {
+    for (let x = 2; x < W - 2; x += 2) {
+      if (!isDot(d, (y * W + x) * 4)) continue;
+      if (out.some(o => x >= o.x0 - 2 && x <= o.x1 + 2 && y >= o.y0 - 2 && y <= o.y1 + 2)) continue;
+      let n = 0, x0 = x, x1 = x, y0 = y, y1 = y;
+      for (let yy = Math.max(0, y - 5); yy <= Math.min(H - 1, y + 5); yy++)
+        for (let xx = Math.max(0, x - 5); xx <= Math.min(W - 1, x + 5); xx++)
+          if (isDot(d, (yy * W + xx) * 4)) { n++; x0 = Math.min(x0, xx); x1 = Math.max(x1, xx); y0 = Math.min(y0, yy); y1 = Math.max(y1, yy); }
+      if (n >= 7 && x1 - x0 <= 7 && y1 - y0 <= 7 && x1 - x0 >= 3 && y1 - y0 >= 3) out.push({ x0, x1, y0, y1 });
+    }
+  }
+  return out;
+}
+
+// Read the title right of dot b. Returns {text, known, total}; "?" for a piece not in the table.
+// The baseline is 5 px below the dot's centre; the browser's colour subsampling can shift the dot
+// by a pixel, so the rows just above and below are tried too and the best reading wins.
+function readTitle(img, b) {
+  const cy = Math.round((b.y0 + b.y1) / 2);
+  let best = { text: "", known: 0, total: 0 };
+  for (const base of [cy + 5, cy + 4, cy + 6]) {
+    const r = readTitleAt(img, b, base);
+    if (r.known > best.known || !best.total) best = r;
+    if (r.total && r.known === r.total) break;
+  }
+  return best;
+}
+function readTitleAt(img, b, base) {
+  const { width: W, height: H, data: d } = img;
+  const ya = base - 11, yb = base + 5, xa = Math.round((b.x0 + b.x1) / 2) + 4, xb = Math.min(W, b.x1 + 380);
+  if (ya < 0 || yb > H) return { text: "", known: 0, total: 0 };
+  const on = (x, y) => { const j = (y * W + x) * 4; return 299 * d[j] + 587 * d[j + 1] + 114 * d[j + 2] >= TLUMA; };
+  const pieces = [];
+  for (let x = xa; x < xb;) {
+    let col = false;
+    for (let y = ya; y < yb && !col; y++) col = on(x, y);
+    if (!col) { x++; continue; }
+    const s = x;
+    for (;;) { let c = false; for (let y = ya; y < yb && !c; y++) c = on(x, y); if (!c || x >= xb) break; x++; }
+    const rows = [];
+    for (let y = ya; y < yb; y++) { let r = ""; for (let c = s; c < x; c++) r += on(c, y) ? "#" : "."; rows.push(r); }
+    const nz = rows.map((r, i) => r.includes("#") ? i : -1).filter(i => i >= 0);
+    const bottom = ya + nz[nz.length - 1];
+    pieces.push({ x0: s, x1: x, key: `${base - bottom}|${rows.slice(nz[0], nz[nz.length - 1] + 1).join("/")}` });
+    if (pieces.length > 1 && s - pieces[pieces.length - 2].x1 >= 12) { pieces.pop(); break; }  // end of the name
+  }
+  let text = "", known = 0, total = 0;
+  for (let i = 0; i < pieces.length; i++) {
+    const p = pieces[i];
+    if (i && p.x0 - pieces[i - 1].x1 >= 5) text += " ";
+    const q = pieces[i + 1];
+    const pk = q && q.x0 - p.x1 < 5 ? `${p.key}~${q.x0 - p.x1}~${q.key}` : null;
+    if (pk && TGLYPHS[pk]) { text += TGLYPHS[pk]; known += 2; total += 2; i++; continue; }
+    total++;
+    if (TGLYPHS[p.key]) { text += TGLYPHS[p.key]; known++; } else text += "?";
+  }
+  return { text, known, total };
+}
+
+// The item name for a read title: exact, or the single name that fits with "?" as 0-3 letters.
+function matchName(read, names) {
+  const t = read.text.trim();
+  if (!t || read.total < 2) return null;
+  if (!t.includes("?")) return names.includes(t) ? t : null;
+  if (read.known < 0.6 * read.total) return null;
+  const esc = (s) => s.replace(/[.*+^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp("^" + t.split("?").map(esc).join(".{0,3}") + "$");
+  const hits = names.filter(n => re.test(n));
+  return hits.length === 1 ? hits[0] : null;
+}
+
+// ---------------------------------------------------------------- counting
+const CHOICES = [1, 3, 5, 10];
+let windowMin = 3;
+try { const v = +localStorage.getItem("mfw_window"); if (CHOICES.includes(v)) windowMin = v; } catch (e) {}
+
+const T = {
+  reset() {
+    this.start = null; this.gained = 0; this.history = []; this.levels = 0;
+    this.last = null; this.odd = [];
+  },
+  // one confirmed reading: {value, pct, fill, level}
+  offer(r, now) {
+    if (this.start === null) { this.start = now; this.last = r; return; }
+    const L = this.last;
+    const levelUp = r.level && L.level && r.level > L.level;
+    if (levelUp) {                          // finish the old level, then count the new one
+      this.gained += (EXP_TABLE[L.level] - L.value) + r.value;
+      this.levels += r.level - L.level;
+      this.last = r; this.odd = []; return;
+    }
+    const jump = Math.abs(r.pct - L.pct);
+    const barAgrees = Math.abs((r.fill - L.fill) - (r.pct - L.pct)) <= 2.5;
+    if (jump > 3 && !barAgrees) {           // odd: believe it after 3 reads in a row agree
+      if (this.odd.length && Math.abs(this.odd[this.odd.length - 1] - r.pct) <= 1) this.odd.push(r.pct);
+      else this.odd = [r.pct];
+      if (this.odd.length >= 3) { this.last = r; this.odd = []; }   // re-baseline, count nothing
+      return;
+    }
+    this.odd = [];
+    this.gained += r.value - L.value;       // same level; a drop = EXP lost on death
+    this.last = r;
+  },
+  mark(now) {
+    if (this.start === null) return;
+    this.history.push([now, this.gained]);
+    while (this.history.length && this.history[0][0] < now - 11 * 60000) this.history.shift();
+  },
+  perHour(now) {
+    if (this.start === null || now - this.start < 60000) return null;
+    let t0 = this.start, g0 = 0;
+    for (const [t, g] of this.history) { if (t >= now - windowMin * 60000) break; t0 = t; g0 = g; }
+    return now > t0 ? (this.gained - g0) / ((now - t0) / 3600000) : null;
+  },
+};
+T.reset();
+
+// Mesos: only pickups count. A drop is "spent" (shop buys); a jump bigger than
+// max(15k, 8 x a typical pickup) is "sold". Neither changes the rate (same rules as the app).
+const MS = {
+  reset() { this.start = null; this.gained = 0; this.history = []; this.last = null; this.steps = []; this.sold = 0; this.spent = 0; },
+  offer(v, now) {
+    if (this.start === null) { this.start = now; this.last = v; return; }
+    const d = v - this.last;
+    const st = [...this.steps].sort((a, b) => a - b), typical = st.length ? st[st.length >> 1] : 0;
+    if (d < 0) this.spent -= d;
+    else if (d > Math.max(15000, 8 * typical)) this.sold += d;
+    else if (d > 0) { this.gained += d; this.steps.push(d); if (this.steps.length > 30) this.steps.shift(); }
+    this.last = v;
+  },
+  mark: T.mark,
+  perHour: T.perHour,
+};
+MS.reset();
+
+// ---------------------------------------------------------------- capture loop
+const $ = (id) => document.getElementById(id);
+// The floating window's elements move to the PiP document, where getElementById can't find them,
+// so keep direct references.
+const M = {}; for (const id of ["mini", "mRate", "mPct", "mEta", "mNow", "mMeso", "mHover", "mStatus"]) M[id] = $(id);
+const canvas = document.createElement("canvas");
+const ctx = canvas.getContext("2d", { willReadFrequently: true });
+const hud = $("hud"), hctx = hud.getContext("2d");
+let stream = null, track = null, grabber = null, video = null, anchor = null, fails = 0, nextLocate = 0, ticker = null;
+
+function fmt(n) {
+  if (n == null) return "—";
+  const a = Math.abs(n);
+  if (a >= 1e6) return (n / 1e6).toFixed(2).replace(/\.?0+$/, "") + "m";
+  if (a >= 1e4) return (n / 1e3).toFixed(1).replace(/\.0$/, "") + "k";
+  return Math.round(n).toLocaleString("en-US");
+}
+function dur(min) {
+  if (min == null || !isFinite(min) || min < 0) return "—";
+  if (min >= 48 * 60) return Math.floor(min / 1440) + "d " + Math.round(min % 1440 / 60) + "h";
+  const h = Math.floor(min / 60), m = Math.round(min % 60);
+  return h ? `${h}h ${m}min` : `${m}min`;
+}
+function status(text, bad) {
+  const s = $("status"); s.textContent = text; s.classList.toggle("bad", !!bad);
+  const m = M.mStatus; m.textContent = bad ? text : ""; m.hidden = !bad;   // problems show in the floating window too
+}
+// Any script error shows on the page instead of failing silently.
+window.addEventListener("error", e => status("Error: " + e.message, true));
+window.addEventListener("unhandledrejection", e => status("Error: " + (e.reason && e.reason.message || e.reason), true));
+
+// Frames come from the track itself (MediaStreamTrackProcessor) where the browser has it: unlike a
+// <video> element, it keeps delivering fresh frames while this tab is in the background.
+let frameReader = null, pendingRead = null;
+const timeout = (p, ms) => Promise.race([p, new Promise(r => setTimeout(() => r(null), ms))]);
+async function frame() {
+  if (frameReader) {
+    try {
+      pendingRead = pendingRead || frameReader.read();
+      const res = await timeout(pendingRead, 2000);
+      if (res) {
+        pendingRead = null;
+        if (res.value) return res.value;          // a VideoFrame; the caller closes it
+      }
+    } catch (e) { frameReader = null; pendingRead = null; }
+  }
+  if (grabber) {
+    // grabFrame can hang forever on some setups, so give it 1.5 s, then use the video element.
+    try {
+      const bmp = await Promise.race([grabber.grabFrame(), new Promise(r => setTimeout(() => r(null), 1500))]);
+      if (bmp) return bmp;
+      grabber = null;
+    } catch (e) { /* fall back to the video element */ }
+  }
+  if (video && video.videoWidth) return video;
+  return null;
+}
+
+async function tick() {
+  const f = await frame();
+  if (!f) { status("Waiting for a picture from the shared window… (if this stays, the game window may be minimized)", true); return; }
+  const fw = f.displayWidth || f.width || f.videoWidth, fh = f.displayHeight || f.height || f.videoHeight;
+  if (!fw || !fh) { if (f.close) f.close(); status("The shared picture is empty. Share again.", true); return; }
+  if (canvas.width !== fw || canvas.height !== fh) { canvas.width = fw; canvas.height = fh; }
+  ctx.drawImage(f, 0, 0, fw, fh);
+  if (f.close) f.close();                     // free the VideoFrame / ImageBitmap right away
+  const now = Date.now();
+  scanTooltip(fw, fh, now);                   // every tick (~0.5 s): hover prices
+  if (now - lastHud < 4800) return;           // EXP and mesos: every 5 s
+  lastHud = now;
+  tickMesos(fw, fh, now);
+  if (!anchor) {
+    if (now < nextLocate) return;
+    nextLocate = now + 10000;
+    anchor = locate(ctx.getImageData(0, 0, fw, fh));
+    if (!anchor) {
+      hud.hidden = false; hctx.drawImage(canvas, 0, 0, fw, fh, 0, 0, 170, 24);
+      status(`Can't find the EXP bar in the shared picture (${fw} x ${fh}). Is the game's status bar visible, at normal size (not stretched), and the game not in full screen? Trying again every 10 s.`, true);
+      return;
+    }
+  }
+  const ox = anchor.cx + 36, oy = anchor.textTop - 4;
+  // The crop only needs rows 0..21 (text 2..11, bar 18..21): 24 rows stay inside a window-only share,
+  // whose bottom edge is just 6 px below the bar.
+  if (ox < 0 || oy < 0 || ox + 170 > fw || oy + 24 > fh) {
+    anchor = null; nextLocate = 0;
+    status(`The EXP text is too close to the edge of the shared picture (${fw} x ${fh}). Share the whole screen instead.`, true);
+    return;
+  }
+  const crop = ctx.getImageData(ox, oy, 170, 24);
+  hud.hidden = false; hctx.putImageData(crop, 0, 0);
+  const r = readAt(crop, anchor);
+  if (r.value == null || Math.abs(r.pct - r.fill) > 4) {
+    if (++fails >= 3) { anchor = null; fails = 0; nextLocate = 0; }
+    status("Reading… (the EXP text isn't readable this moment)");
+    return;
+  }
+  fails = 0;
+  r.level = levelOf(r.value, r.pct) || (T.last && T.last.level) || null;
+  T.offer(r, now);
+  T.mark(now);
+  show(now, r);
+}
+
+// Hover prices: look for an item tooltip in every frame (~2 per second). Side-by-side compare
+// tooltips have two dots on one row: the left one is the item under the cursor.
+let lastHud = 0, hoverName = null, hoverAt = 0;
+function scanTooltip(fw, fh, now) {
+  const items = window.MF_items ? window.MF_items() : [];
+  if (!items.length) return;
+  const img = ctx.getImageData(0, 0, fw, fh);
+  const dots = findDots(img).sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0);
+  if (!dots.length) {
+    if (hoverName && now - hoverAt > 15000) { hoverName = null; M.mHover.textContent = ""; }
+    return;
+  }
+  const names = items.map(it => it.n);
+  for (const dot of dots) {
+    const read = readTitle(img, dot);
+    if (!read.total) continue;
+    const name = matchName(read, names);
+    $("tipDebug").textContent = `Last tooltip read: "${read.text}"` + (name ? ` → ${name}` : " → no single item matches");
+    if (!name) continue;
+    hoverAt = now;
+    if (name !== hoverName) {
+      hoverName = name;
+      const it = items.find(x => x.n === name);
+      if (window.MF_showItem) window.MF_showItem(it);
+      M.mHover.textContent = `${name}: ` + (it.p != null ? `${it.p.toLocaleString("en-US")} mesos` : "no recent sales");
+    }
+    return;
+  }
+}
+
+// Mesos are read only while the inventory is open. Its field is looked up again every 10 s
+// when it can't be read where it was (inventory closed or moved, cursor over it).
+let mesoAt = null, nextMesoScan = 0;
+function tickMesos(fw, fh, now) {
+  let v = null;
+  const readAtField = (f) => (f.x + f.w <= fw && f.y + f.h <= fh)
+    ? readMesoField(ctx.getImageData(f.x, f.y, f.w, f.h), { x: 0, y: 0, w: f.w, h: f.h }) : null;
+  if (mesoAt) v = readAtField(mesoAt);
+  if (v == null && now >= nextMesoScan) {
+    nextMesoScan = now + 10000;
+    const at = findMesoField(ctx.getImageData(0, 0, fw, fh));
+    if (at) { mesoAt = at; v = readAtField(at); }
+  }
+  if (v != null) MS.offer(v, now);
+  MS.mark(now);
+  showMesos(now, v);
+}
+
+function showMesos(now, v) {
+  if (MS.start === null) {
+    $("mesoRate").textContent = "—";
+    $("mesoInfo").textContent = "Open your inventory (I) in the game to count mesos.";
+    M.mMeso.textContent = "Mesos: open inventory (I)";
+    return;
+  }
+  const ph = MS.perHour(now), mins = (now - MS.start) / 60000;
+  const wait = Math.max(0, Math.ceil(60 - mins * 60));
+  $("mesoRate").textContent = ph == null ? `in ${wait}s` : fmt(ph);
+  $("mesoInfo").textContent = `+${fmt(MS.gained)} mesos in ${Math.round(mins)} min` +
+    (MS.sold ? ` · sold ${fmt(MS.sold)}` : "") + (MS.spent ? ` · spent ${fmt(MS.spent)}` : "") +
+    (v == null ? " · inventory closed, not counting now" : "");
+  M.mMeso.textContent = ph == null ? `Mesos/h in ${wait}s` : `${fmt(ph)} mesos/h` + (v == null ? " (inv. closed)" : "");
+}
+
+function show(now, r) {
+  const ph = T.perHour(now);
+  const lvl = r.level;
+  const need = lvl ? EXP_TABLE[lvl] : null;
+  const left = need && ph > 0 ? (need - r.value) / ph * 60 : null;
+  const mins = T.start !== null ? (now - T.start) / 60000 : 0;
+  const pctH = need && ph != null ? ph / need * 100 : null;          // % of the current level per hour
+  const wait = ph == null ? Math.max(0, Math.ceil(60 - mins * 60)) : 0; // seconds until the first rate
+  const nowTxt = (lvl ? `LV ${lvl} · ` : "") + r.pct.toFixed(2) + "%";
+  const etaTxt = left == null ? (ph === 0 ? "no EXP yet" : "—") : dur(left);
+  $("rate").textContent = ph == null ? `in ${wait}s` : fmt(ph);
+  $("pctRate").textContent = pctH == null ? "" : `${pctH.toFixed(1)}% per hour`;
+  $("eta").textContent = etaTxt;
+  $("now").textContent = nowTxt;
+  $("session").textContent = `+${fmt(T.gained)} EXP in ${Math.round(mins)} min` +
+    (T.levels ? ` · ${T.levels} level${T.levels > 1 ? "s" : ""} up` : "");
+  status(`Reading EXP ${r.value.toLocaleString("en-US")} (${r.pct.toFixed(2)}%) every 5 s.`);
+  M.mRate.textContent = ph == null ? `EXP/h in ${wait}s` : `${fmt(ph)} EXP/h`;
+  M.mPct.textContent = pctH == null ? "" : `· ${pctH.toFixed(1)}%/h`;
+  M.mEta.textContent = lvl ? `Lvl ${lvl + 1} in ${etaTxt}` : "";
+  M.mNow.textContent = nowTxt;
+}
+
+// A worker keeps the 5 s rhythm when this tab is in the background (page timers get slowed).
+// A page timer runs as well, because a worker may be blocked when the file is opened from disk.
+// Both only ask; a read happens at most every 5 s and never two at once.
+let busy = false, lastTick = 0;
+async function maybeTick() {
+  const now = Date.now();
+  if (busy || now - lastTick < 450) return;
+  busy = true; lastTick = now;
+  try { await tick(); } catch (e) { status("Error: " + e.message, true); }
+  finally { busy = false; }
+}
+function startTicker() {
+  const id = setInterval(maybeTick, 1000);
+  let wk = null;
+  try {
+    wk = new Worker(URL.createObjectURL(new Blob(["setInterval(()=>postMessage(0),1000);"], { type: "text/javascript" })));
+    wk.onmessage = maybeTick;
+    wk.onerror = () => { wk = null; };
+  } catch (e) { wk = null; }
+  return { stop: () => { clearInterval(id); if (wk) wk.terminate(); } };
+}
+
+$("start").onclick = async () => {
+  if (!navigator.mediaDevices?.getDisplayMedia) {
+    status("This browser can't share a window. Use Chrome or Edge, and open this file directly (not inside another app).", true);
+    return;
+  }
+  status("Pick the MapleStory window in Chrome's sharing box…");
+  try {
+    stream = await navigator.mediaDevices.getDisplayMedia({ video: { displaySurface: "window", frameRate: 5 }, audio: false });
+  } catch (e) {
+    status(e && e.name === "NotAllowedError" ? "Sharing was cancelled or blocked." : "Sharing failed: " + (e && (e.name + " " + e.message)), true);
+    return;
+  }
+  track = stream.getVideoTracks()[0];
+  grabber = "ImageCapture" in window ? new ImageCapture(track) : null;
+  pendingRead = null;
+  try {
+    frameReader = "MediaStreamTrackProcessor" in window
+      ? new MediaStreamTrackProcessor({ track, maxBufferSize: 1 }).readable.getReader() : null;
+  } catch (e) { frameReader = null; }
+  video = document.createElement("video");
+  video.srcObject = stream; video.muted = true; video.play().catch(() => {});
+  track.addEventListener("ended", stop);
+  anchor = null; nextLocate = 0; fails = 0;
+  T.reset(); MS.reset(); mesoAt = null; nextMesoScan = 0;
+  ticker = startTicker();
+  $("start").disabled = true; $("stop").disabled = false; $("reset").disabled = false;
+  $("pip").disabled = !("documentPictureInPicture" in window);
+  status("Looking for the EXP bar…");
+  lastTick = 0; busy = false; lastHud = 0; hoverName = null;
+  setTimeout(maybeTick, 1500);
+};
+
+function stop() {
+  if (ticker) ticker.stop();
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  if (frameReader) frameReader.cancel().catch(() => {});
+  stream = track = grabber = video = frameReader = pendingRead = null; ticker = null;
+  $("start").disabled = false; $("stop").disabled = true; $("pip").disabled = true; $("reset").disabled = true;
+  status("Stopped.");
+}
+$("stop").onclick = stop;
+
+$("reset").onclick = () => {
+  T.reset(); MS.reset(); mesoAt = null; nextMesoScan = 0;
+  ["rate", "eta", "now"].forEach(id => $(id).textContent = "—");
+  $("session").textContent = "";
+  status("Counting from now.");
+};
+
+// Floating window that stays on top of the game (Document Picture-in-Picture, Chrome/Edge 116+)
+$("pip").onclick = async () => {
+  try {
+    const pw = await documentPictureInPicture.requestWindow({ width: 300, height: 165 });
+    for (const s of document.querySelectorAll("style")) pw.document.head.appendChild(s.cloneNode(true));
+    pw.document.body.style.margin = "0";
+    pw.document.body.append(M.mini);
+    pw.addEventListener("pagehide", () => $("miniHome").append(M.mini));
+  } catch (e) {
+    status("The floating window isn't available in this browser.", true);
+  }
+};
+
+// rate window choice
+$("chips").innerHTML = CHOICES.map(m => `<button data-m="${m}" aria-pressed="${m === windowMin}">${m} min</button>`).join("");
+$("chips").onclick = (e) => {
+  const m = +e.target.dataset.m;
+  if (!m) return;
+  windowMin = m;
+  for (const b of $("chips").children) b.setAttribute("aria-pressed", +b.dataset.m === m);
+  try { localStorage.setItem("mfw_window", m); } catch (err) {}
+};
+
+// troubleshooting: read one screenshot
+function readImage(img) {
+  canvas.width = img.naturalWidth; canvas.height = img.naturalHeight;
+  ctx.drawImage(img, 0, 0);
+  const a = locate(ctx.getImageData(0, 0, canvas.width, canvas.height));
+  if (!a) return "EXP text not found in this picture.\nSize: " + canvas.width + " x " + canvas.height;
+  const crop = ctx.getImageData(a.cx + 36, a.textTop - 4, 170, 24);
+  hud.hidden = false; hctx.putImageData(crop, 0, 0);
+  const r = readAt(crop, a);
+  const L = r.value != null ? levelOf(r.value, r.pct) : null;
+  return `Found the EXP text: status bar centre x ${a.cx}, text top y ${a.textTop} (picture ${canvas.width} x ${canvas.height}).\n` +
+         `Read: ${r.text}\nEXP ${r.value?.toLocaleString("en-US")}  ${r.pct}%  bar ${r.fill.toFixed(1)}%  level ${L ?? "?"}`;
+}
+function loadShot(url) {
+  const img = new Image();
+  img.onload = () => { $("shotout").textContent = readImage(img); };
+  img.onerror = () => { $("shotout").textContent = "Couldn't open that picture."; };
+  img.src = url;
+}
+$("shot").onchange = (e) => { const f = e.target.files[0]; if (f) loadShot(URL.createObjectURL(f)); };
+if (location.hash.startsWith("#test-")) { $("shotout").closest("details").open = true; loadShot(location.hash.slice(6)); }
+}
+</script>
+
+<script>
+// ---------------------------------------------------------------- prices
+// prices.js (made by web_export.py, refreshed after every price update) sits next to this page.
+// It is loaded again every 5 minutes, so new prices show up without reloading the page.
+{
+const $ = (id) => document.getElementById(id);
+let items = [], keys = [], exported = null;
+
+const norm = (s) => s.toLowerCase().replace(/'/g, "").replace(/[^a-z0-9%+ ]+/g, " ").replace(/\s+/g, " ").trim();
+function mesos(n) {
+  if (n == null) return "—";
+  if (n >= 1e9) return (n / 1e9).toFixed(2).replace(/\.?0+$/, "") + "b";
+  if (n >= 1e6) return (n / 1e6).toFixed(2).replace(/\.?0+$/, "") + "m";
+  if (n >= 1e4) return (n / 1e3).toFixed(1).replace(/\.0$/, "") + "k";
+  return n.toLocaleString("en-US");
+}
+function ago(iso) {
+  if (!iso) return "never";
+  const h = (Date.now() - Date.parse(iso)) / 3600000;
+  if (h < 1) return Math.max(1, Math.round(h * 60)) + " min ago";
+  if (h < 48) return Math.round(h) + " h ago";
+  return Math.round(h / 24) + " days ago";
+}
+
+function apply(data) {
+  if (!data || !data.items || data.exported === exported) return;
+  exported = data.exported;
+  items = data.items;
+  keys = items.map(it => norm(it.n));
+  const src = data.source && data.source.url ? data.source : { name: "maplestory-classic.com", url: "https://maplestory-classic.com/market" };
+  const info = $("pInfo");
+  info.textContent = `${items.length.toLocaleString("en-US")} items · prices updated ${ago(data.exported)} · prices from `;
+  const a = document.createElement("a");
+  a.href = src.url; a.target = "_blank"; a.rel = "noopener"; a.textContent = src.name; a.style.color = "inherit";
+  info.append(a);
+  if (shown) showItem(items[keys.indexOf(norm(shown))] || null);   // refresh the open item
+}
+function loadPrices() {
+  const s = document.createElement("script");
+  s.src = "prices.js?t=" + Date.now();
+  s.onload = () => { apply(window.MF_PRICES); s.remove(); };
+  s.onerror = () => { s.remove(); if (!items.length) $("pInfo").textContent = "prices.js wasn't found next to this page. Run: python update_prices.py"; };
+  document.head.append(s);
+}
+loadPrices();
+setInterval(loadPrices, 5 * 60000);
+
+// Exact name (after normalising) for the hover reader; substring search for the search box.
+window.MF_findItem = (name) => { const i = keys.indexOf(norm(name)); return i >= 0 ? items[i] : null; };
+window.MF_items = () => items;
+function search(q) {
+  q = norm(q);
+  if (!q) return [];
+  const words = q.split(" ");
+  const hits = [];
+  keys.forEach((k, i) => {
+    if (k.includes(q)) hits.push([0, k.length, i]);
+    else if (words.every(w => k.includes(w))) hits.push([1, k.length, i]);
+  });
+  return hits.sort((a, b) => a[0] - b[0] || a[1] - b[1]).slice(0, 8).map(h => items[h[2]]);
+}
+
+let shown = null;
+function showItem(it) {
+  $("item").hidden = !it;
+  shown = it ? it.n : null;
+  if (!it) return;
+  $("iName").textContent = it.n;
+  $("iPrice").textContent = it.p != null ? it.p.toLocaleString("en-US") + " mesos" : "no recent sales";
+  const tr = it.tr != null && Math.abs(it.tr) >= 3
+    ? ` · ${it.tr < 0 ? "↓" : "↑"} ${Math.abs(it.tr)}% in ${it.trd} days` : "";
+  $("iNote").textContent = (it.note || "") + tr;
+  const more = [];
+  if (it.typ != null) more.push(`several-day typical ${mesos(it.typ)}`);
+  if (it.lo != null && it.hi != null) more.push(`usually ${mesos(Math.round(it.lo))}–${mesos(Math.round(it.hi))}`);
+  if (it.low != null) more.push(`cheapest listed now ${mesos(it.low)}` + (it.asks ? ` (${it.asks.toLocaleString("en-US")} listings)` : ""));
+  if (it.s) more.push(`${it.s.toLocaleString("en-US")} sold`);
+  more.push(`last sale ${ago(it.t)}`);
+  $("iMore").textContent = more.join(" · ");
+  if (window.MF_onItem) window.MF_onItem(it);
+}
+window.MF_showItem = showItem;
+
+$("q").addEventListener("input", () => {
+  const hits = search($("q").value);
+  $("sugg").innerHTML = "";
+  for (const it of hits) {
+    const b = document.createElement("button");
+    b.textContent = it.n; b.style.minHeight = "36px";
+    b.onclick = () => showItem(it);
+    $("sugg").append(b);
+  }
+  if (hits.length === 1) showItem(hits[0]);
+});
+}
+</script>
+</body>
+</html>
