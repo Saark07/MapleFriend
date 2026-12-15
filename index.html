@@ -469,19 +469,25 @@ const T = {
   offer(r, now) {
     if (this.start === null) { this.start = now; this.last = r; return; }
     const L = this.last;
-    const levelUp = r.level && L.level && r.level > L.level;
+    const levelUp = r.level === L.level + 1 && r.pct < L.pct;
+    const jump = r.pct - L.pct;
+    const barAgrees = Math.abs((r.fill - L.fill) - jump) <= 2.5;
+    // Odd: another level (not the next one), a big jump the bar doesn't confirm, or a drop bigger
+    // than dying costs. Believe it only after 3 reads in a row agree, then re-baseline without
+    // counting it, so one bad read can never add or take away a lot of EXP.
+    const odd = levelUp ? false
+      : r.level !== L.level || jump < -12 || (Math.abs(jump) > 3 && !barAgrees);
+    if (odd) {
+      const o = this.odd[this.odd.length - 1];
+      if (o && o.level === r.level && Math.abs(o.pct - r.pct) <= 1) this.odd.push(r);
+      else this.odd = [r];
+      if (this.odd.length >= 3) { this.last = r; this.odd = []; }
+      return;
+    }
     if (levelUp) {                          // finish the old level, then count the new one
       this.gained += (EXP_TABLE[L.level] - L.value) + r.value;
-      this.levels += r.level - L.level;
+      this.levels += 1;
       this.last = r; this.odd = []; return;
-    }
-    const jump = Math.abs(r.pct - L.pct);
-    const barAgrees = Math.abs((r.fill - L.fill) - (r.pct - L.pct)) <= 2.5;
-    if (jump > 3 && !barAgrees) {           // odd: believe it after 3 reads in a row agree
-      if (this.odd.length && Math.abs(this.odd[this.odd.length - 1] - r.pct) <= 1) this.odd.push(r.pct);
-      else this.odd = [r.pct];
-      if (this.odd.length >= 3) { this.last = r; this.odd = []; }   // re-baseline, count nothing
-      return;
     }
     this.odd = [];
     this.gained += r.value - L.value;       // same level; a drop = EXP lost on death
@@ -616,8 +622,15 @@ async function tick() {
     status("Reading… (the EXP text isn't readable this moment)");
     return;
   }
+  // The EXP number and the % must fit together for one level (number = % of that level's EXP).
+  // A misread digit breaks that, and such a read is dropped: counting it could swing the total
+  // by a whole level's worth (this once showed -6.4m EXP/h). The current and next level are
+  // tried first, then any level (to find the level when counting starts).
+  const fits = (L) => EXP_TABLE[L] && Math.abs(r.value / EXP_TABLE[L] * 100 - r.pct) <= 0.02;
+  const lv = T.last && [T.last.level, T.last.level + 1].find(fits) || levelOf(r.value, r.pct);
+  if (!lv) { status("Reading… (the EXP text isn't readable this moment)"); return; }
   fails = 0;
-  r.level = levelOf(r.value, r.pct) || (T.last && T.last.level) || null;
+  r.level = lv;
   T.offer(r, now);
   T.mark(now);
   show(now, r);
