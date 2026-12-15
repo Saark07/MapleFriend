@@ -148,21 +148,40 @@ function readBand(lows, w, x0, x1, y0, h, cut) {
     while (x < x1 && cols[x - x0]) x++;
     let ch = "?", top = -1;
     if (x - a <= 7) {                      // digits are 5 wide, "%" 7: skip wider shapes
-      const rows = [];
-      for (let y = y0; y < y0 + h; y++) {
-        let line = "";
-        for (let i = a; i < x; i++) line += lows[y * w + i] > cut ? "#" : ".";
-        if (line.includes("#")) rows.push([y, line]);
-      }
-      // trim to the glyph's own rows (keep inner empty rows)
-      const key = rows.length ? rowsBetween(lows, w, a, x, rows[0][0], rows[rows.length - 1][0], cut) : "";
-      ch = GLYPHS[key] || "?";
-      top = rows.length ? rows[0][0] : -1;
+      const g = glyphKey(lows, w, a, x, y0, h, cut);
+      ch = GLYPHS[g.key] || "?";
+      top = g.top;
+    }
+    // In the shared (blurred) video two glyphs can touch, e.g. "1" and ",": try to split the
+    // shape into known glyphs, so the number isn't read without them.
+    if (ch === "?" && x - a >= 3 && x - a <= 13) {
+      const parts = splitGlyphs(lows, w, a, x, y0, h, cut, 2);
+      if (parts) { ch = parts; top = glyphKey(lows, w, a, x, y0, h, cut).top; }
     }
     if (prev !== null && a - prev > 3) { s += " "; pos.push(null); }
-    s += ch; pos.push({ a, b: x, top }); prev = x;
+    s += ch; for (let i = 0; i < ch.length; i++) pos.push({ a, b: x, top }); prev = x;  // one pos per character
   }
   return { s, pos };
+}
+// The shape of columns a..b-1 (rows y0..y0+h-1), trimmed to its own rows: {key, top}.
+function glyphKey(lows, w, a, b, y0, h, cut) {
+  let yt = -1, yb = -1;
+  for (let y = y0; y < y0 + h; y++)
+    for (let i = a; i < b; i++) if (lows[y * w + i] > cut) { if (yt < 0) yt = y; yb = y; break; }
+  return yt < 0 ? { key: "", top: -1 } : { key: rowsBetween(lows, w, a, b, yt, yb, cut), top: yt };
+}
+// Columns a..b-1 read as known glyphs side by side (at most `depth` extra cuts), or null.
+function splitGlyphs(lows, w, a, b, y0, h, cut, depth) {
+  const whole = GLYPHS[glyphKey(lows, w, a, b, y0, h, cut).key];
+  if (whole) return whole;
+  if (!depth) return null;
+  for (let k = a + 1; k < b; k++) {
+    const left = GLYPHS[glyphKey(lows, w, a, k, y0, h, cut).key];
+    if (!left) continue;
+    const rest = splitGlyphs(lows, w, k, b, y0, h, cut, depth - 1);
+    if (rest) return left + rest;
+  }
+  return null;
 }
 function rowsBetween(lows, w, a, b, yt, yb, cut) {
   const out = [];
@@ -214,8 +233,14 @@ function readAt(img, a) {
   let max = 0;
   for (let y = 2; y < 12; y++) for (let x = 0; x < w; x++) if (lows[y * w + x] > max) max = lows[y * w + x];
   const cut = Math.max(60, 0.75 * max);    // relative: works when a game dialog dims the screen
-  const { s } = readBand(lows, w, 0, w, 2, 10, cut);
-  const m = EXP_RE.exec(s);
+  const { s, pos } = readBand(lows, w, 0, w, 2, 10, cut);
+  let m = EXP_RE.exec(s);
+  // The number must start where the EXP number starts (crop x 30, or 31 for a "1"). If it starts
+  // later, digits before it weren't read ("371,798" read as "798"), so the read is dropped.
+  if (m) {
+    const first = pos[m.index];
+    if (!first || first.a < 28 || first.a > 33) m = null;
+  }
   // yellow bar: cx+41 .. cx+157 (116 px); in the crop x 5..121, rows 18..22
   let best = 0;
   for (let y = 18; y < 22; y++) {
