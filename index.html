@@ -158,7 +158,8 @@ function readBand(lows, w, x0, x1, y0, h, cut) {
       const parts = splitGlyphs(lows, w, a, x, y0, h, cut, 2);
       if (parts) { ch = parts; top = glyphKey(lows, w, a, x, y0, h, cut).top; }
     }
-    if (prev !== null && a - prev > 3) { s += " "; pos.push(null); }
+    // A "1" is narrow (2 px in a 5 px cell), so the gap after it is wider: "91.84" isn't "91 .84".
+    if (prev !== null && a - prev > (s.endsWith("1") ? 5 : 3)) { s += " "; pos.push(null); }
     s += ch; for (let i = 0; i < ch.length; i++) pos.push({ a, b: x, top }); prev = x;  // one pos per character
   }
   return { s, pos };
