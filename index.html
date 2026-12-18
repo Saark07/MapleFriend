@@ -51,6 +51,11 @@ ol{color:var(--mute);padding-left:20px}
 #mHover[hidden],#mStatus[hidden]{display:none}
 #mHn{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #mHp{color:var(--gold);white-space:nowrap}
+#mPause{flex:none;align-self:center;min-height:0;width:22px;height:22px;padding:0;border-radius:50%;font-size:10px;line-height:1;
+  display:grid;place-items:center;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.14);color:#e8edf7}
+#mPause:hover{background:rgba(255,255,255,.16)}
+#mini.paused #mRate,#mini.paused .m-bar{opacity:.45}
+#mini.paused #mPct{color:#9fd0ff;background:rgba(120,180,255,.14)}
 #mStatus{font-size:11px;color:#ff9b8a;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 @media(prefers-reduced-motion:no-preference){button{transition:background .15s}}
 </style>
@@ -63,6 +68,7 @@ ol{color:var(--mute);padding-left:20px}
   <div class="row">
     <button class="main" id="start">Share the game window</button>
     <button id="stop" disabled>Stop</button>
+    <button id="pause" disabled title="Stop counting while you're in town or not fighting">Pause</button>
     <button id="pip" disabled title="A small window that stays on top of the game">Floating window</button>
     <button id="reset" disabled>Start counting again</button>
   </div>
@@ -117,7 +123,7 @@ ol{color:var(--mute);padding-left:20px}
 </main>
 
 <div id="miniHome" hidden><div id="mini">
-  <div class="m-top"><span id="mRate">—</span><span class="m-unit">EXP/h</span><span id="mPct"></span></div>
+  <div class="m-top"><span id="mRate">—</span><span class="m-unit">EXP/h</span><span id="mPct"></span><button id="mPause" title="Pause counting (in town, not fighting)" aria-label="Pause">❚❚</button></div>
   <div class="m-bar"><i id="mFill"></i></div>
   <div class="m-row"><span id="mNow">Not started</span><span id="mEta"></span></div>
   <div class="m-row m-meso"><span class="m-coin"></span><span id="mMeso">—</span></div>
@@ -579,7 +585,7 @@ MS.reset();
 const $ = (id) => document.getElementById(id);
 // The floating window's elements move to the PiP document, where getElementById can't find them,
 // so keep direct references.
-const M = {}; for (const id of ["mini", "mRate", "mPct", "mEta", "mNow", "mMeso", "mHover", "mHn", "mHp", "mFill", "mStatus"]) M[id] = $(id);
+const M = {}; for (const id of ["mini", "mRate", "mPct", "mEta", "mNow", "mMeso", "mHover", "mHn", "mHp", "mFill", "mStatus", "mPause"]) M[id] = $(id);
 const canvas = document.createElement("canvas");
 const ctx = canvas.getContext("2d", { willReadFrequently: true });
 const hud = $("hud"), hctx = hud.getContext("2d");
@@ -681,6 +687,13 @@ async function tick() {
   if (!lv) { status("Reading… (the EXP text isn't readable this moment)"); return; }
   fails = 0;
   r.level = lv;
+  if (paused !== null) {
+    // Paused: follow the EXP so nothing earned meanwhile is counted on resume. Only plausible
+    // reads (same or next level) move the baseline.
+    if (T.last && (lv === T.last.level || lv === T.last.level + 1)) T.last = r;
+    showPaused(r);
+    return;
+  }
   T.offer(r, now);
   T.mark(now);
   show(now, r);
@@ -731,9 +744,43 @@ function tickMesos(fw, fh, now) {
     const at = findMesoField(ctx.getImageData(0, 0, fw, fh));
     if (at) { mesoAt = at; v = readAtField(at); }
   }
+  if (paused !== null) {                      // paused: follow the mesos without counting them
+    if (v != null && MS.start !== null) MS.last = v;
+    return;
+  }
   if (v != null) MS.offer(v, now);
   MS.mark(now);
   showMesos(now, v);
+}
+
+// Pause: nothing is counted and the paused time is left out of the rates (all timestamps move
+// forward by the pause length on resume), so walking around town doesn't lower or freeze them.
+let paused = null;                            // time the pause started, or null
+function setPaused(on) {
+  const now = Date.now();
+  if (on && paused === null) paused = now;
+  else if (!on && paused !== null) {
+    const d = now - paused;
+    for (const S of [T, MS]) {
+      if (S.start !== null) S.start += d;
+      for (const h of S.history) h[0] += d;
+    }
+    paused = null;
+  } else return;
+  $("pause").textContent = on ? "Resume" : "Pause";
+  M.mPause.textContent = on ? "▶\uFE0E" : "❚❚";
+  M.mPause.title = on ? "Resume counting" : "Pause counting (in town, not fighting)";
+  M.mPause.setAttribute("aria-label", on ? "Resume" : "Pause");
+  M.mini.classList.toggle("paused", on);
+  if (on) { M.mPct.textContent = "Paused"; status("Paused: not counting. Press Resume when you start fighting again."); }
+  else { M.mPct.textContent = ""; status("Counting again."); lastHud = 0; }
+}
+function showPaused(r) {
+  M.mPct.textContent = "Paused";
+  M.mNow.textContent = `Lv ${r.level} · ${r.pct.toFixed(2)}%`;
+  M.mFill.style.width = Math.max(0, Math.min(100, r.pct)) + "%";
+  $("now").textContent = `LV ${r.level} · ${r.pct.toFixed(2)}%`;
+  status("Paused: not counting. Press Resume when you start fighting again.");
 }
 
 function showMesos(now, v) {
@@ -823,7 +870,8 @@ $("start").onclick = async () => {
   anchor = null; nextLocate = 0; fails = 0;
   T.reset(); MS.reset(); mesoAt = null; nextMesoScan = 0;
   ticker = startTicker();
-  $("start").disabled = true; $("stop").disabled = false; $("reset").disabled = false;
+  setPaused(false);
+  $("start").disabled = true; $("stop").disabled = false; $("reset").disabled = false; $("pause").disabled = false;
   $("pip").disabled = !("documentPictureInPicture" in window);
   status("Looking for the EXP bar…");
   lastTick = 0; busy = false; lastHud = 0; hoverName = null;
@@ -835,10 +883,12 @@ function stop() {
   if (stream) stream.getTracks().forEach(t => t.stop());
   if (frameReader) frameReader.cancel().catch(() => {});
   stream = track = grabber = video = frameReader = pendingRead = null; ticker = null;
-  $("start").disabled = false; $("stop").disabled = true; $("pip").disabled = true; $("reset").disabled = true;
+  setPaused(false);
+  $("start").disabled = false; $("stop").disabled = true; $("pip").disabled = true; $("reset").disabled = true; $("pause").disabled = true;
   status("Stopped.");
 }
 $("stop").onclick = stop;
+$("pause").onclick = M.mPause.onclick = () => { if (stream) setPaused(paused === null); };
 
 $("reset").onclick = () => {
   T.reset(); MS.reset(); mesoAt = null; nextMesoScan = 0;
