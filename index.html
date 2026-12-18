@@ -31,9 +31,27 @@ button:disabled{opacity:.5;cursor:default}
 details{margin-top:18px}
 summary{cursor:pointer;color:var(--mute)}
 ol{color:var(--mute);padding-left:20px}
-#mini{font:14px/1.35 "Segoe UI",system-ui,sans-serif;color:var(--ink);background:var(--bg);padding:10px 12px}
-#mini b{font-size:18px}
-#mini .eta{font-size:13px}
+/* floating window: compact card */
+#mini{font:12px/1.3 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;color:#e8edf7;font-variant-numeric:tabular-nums;
+  background:radial-gradient(130% 150% at 0 0,#1b2744 0,#0b1220 62%);min-height:100vh;padding:9px 12px 10px;
+  display:flex;flex-direction:column;gap:6px}
+.m-top{display:flex;align-items:baseline;gap:5px}
+#mRate{font-size:22px;font-weight:700;letter-spacing:-.02em;line-height:1}
+.m-unit{font-size:10px;font-weight:600;letter-spacing:.08em;color:var(--mute)}
+#mPct{margin-left:auto;font-size:11px;font-weight:600;color:var(--gold);background:rgba(255,198,92,.13);padding:2px 8px;border-radius:999px}
+#mPct:empty{display:none}
+.m-bar{height:5px;border-radius:999px;background:rgba(255,255,255,.08);overflow:hidden}
+#mFill{display:block;height:100%;width:0;border-radius:inherit;background:linear-gradient(90deg,#8bd94f,#e3e548);transition:width .6s ease}
+.m-row{display:flex;justify-content:space-between;gap:8px;color:var(--mute);white-space:nowrap}
+.m-row>span{overflow:hidden;text-overflow:ellipsis}
+#mEta{color:var(--gold);font-weight:600;flex:none}
+.m-meso{justify-content:flex-start;align-items:center;gap:6px;color:#e8edf7}
+.m-coin{width:9px;height:9px;border-radius:50%;flex:none;background:radial-gradient(circle at 35% 35%,#ffe7a0,#d99a1e)}
+#mHover{display:flex;justify-content:space-between;gap:8px;padding:4px 8px;border-radius:8px;background:rgba(255,198,92,.1);color:#ffe3a6}
+#mHover[hidden],#mStatus[hidden]{display:none}
+#mHn{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#mHp{color:var(--gold);white-space:nowrap}
+#mStatus{font-size:11px;color:#ff9b8a;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 @media(prefers-reduced-motion:no-preference){button{transition:background .15s}}
 </style>
 </head>
@@ -98,7 +116,14 @@ ol{color:var(--mute);padding-left:20px}
   </details>
 </main>
 
-<div id="miniHome" hidden><div id="mini"><div><b id="mRate">—</b> <span id="mPct" class="eta"></span></div><div class="eta" id="mEta"></div><div class="lbl" id="mNow"></div><div class="eta" id="mMeso"></div><div id="mHover" style="font-weight:700;color:var(--gold);margin-top:2px"></div><div id="mStatus" class="lbl" style="color:#f59e7a;font-size:12px" hidden></div></div></div>
+<div id="miniHome" hidden><div id="mini">
+  <div class="m-top"><span id="mRate">—</span><span class="m-unit">EXP/h</span><span id="mPct"></span></div>
+  <div class="m-bar"><i id="mFill"></i></div>
+  <div class="m-row"><span id="mNow">Not started</span><span id="mEta"></span></div>
+  <div class="m-row m-meso"><span class="m-coin"></span><span id="mMeso">—</span></div>
+  <div id="mHover" hidden><span id="mHn"></span><b id="mHp"></b></div>
+  <div id="mStatus" hidden></div>
+</div></div>
 
 <script>
 {
@@ -483,8 +508,7 @@ function matchName(read, names) {
 
 // ---------------------------------------------------------------- counting
 const CHOICES = [1, 3, 5, 10];
-let windowMin = 3;
-try { const v = +localStorage.getItem("mfw_window"); if (CHOICES.includes(v)) windowMin = v; } catch (e) {}
+let windowMin = 3;                          // every visit starts at 3 min (a choice isn't remembered)
 
 const T = {
   reset() {
@@ -555,7 +579,7 @@ MS.reset();
 const $ = (id) => document.getElementById(id);
 // The floating window's elements move to the PiP document, where getElementById can't find them,
 // so keep direct references.
-const M = {}; for (const id of ["mini", "mRate", "mPct", "mEta", "mNow", "mMeso", "mHover", "mStatus"]) M[id] = $(id);
+const M = {}; for (const id of ["mini", "mRate", "mPct", "mEta", "mNow", "mMeso", "mHover", "mHn", "mHp", "mFill", "mStatus"]) M[id] = $(id);
 const canvas = document.createElement("canvas");
 const ctx = canvas.getContext("2d", { willReadFrequently: true });
 const hud = $("hud"), hctx = hud.getContext("2d");
@@ -576,7 +600,7 @@ function dur(min) {
 }
 function status(text, bad) {
   const s = $("status"); s.textContent = text; s.classList.toggle("bad", !!bad);
-  const m = M.mStatus; m.textContent = bad ? text : ""; m.hidden = !bad;   // problems show in the floating window too
+  const m = M.mStatus; m.textContent = bad ? text : ""; m.title = bad ? text : ""; m.hidden = !bad;   // problems show in the floating window too
 }
 // Any script error shows on the page instead of failing silently.
 window.addEventListener("error", e => status("Error: " + e.message, true));
@@ -671,7 +695,7 @@ function scanTooltip(fw, fh, now) {
   const img = ctx.getImageData(0, 0, fw, fh);
   const dots = findDots(img).sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0);
   if (!dots.length) {
-    if (hoverName && now - hoverAt > 15000) { hoverName = null; M.mHover.textContent = ""; }
+    if (hoverName && now - hoverAt > 15000) { hoverName = null; M.mHover.hidden = true; }
     return;
   }
   const names = items.map(it => it.n);
@@ -686,7 +710,9 @@ function scanTooltip(fw, fh, now) {
       hoverName = name;
       const it = items.find(x => x.n === name);
       if (window.MF_showItem) window.MF_showItem(it);
-      M.mHover.textContent = `${name}: ` + (it.p != null ? `${it.p.toLocaleString("en-US")} mesos` : "no recent sales");
+      M.mHn.textContent = name; M.mHn.title = name;
+      M.mHp.textContent = it.p != null ? fmt(it.p) : "no sales";
+      M.mHover.hidden = false;
     }
     return;
   }
@@ -714,7 +740,7 @@ function showMesos(now, v) {
   if (MS.start === null) {
     $("mesoRate").textContent = "—";
     $("mesoInfo").textContent = "Open your inventory (I) in the game to count mesos.";
-    M.mMeso.textContent = "Mesos: open inventory (I)";
+    M.mMeso.textContent = "Open inventory (I) for mesos";
     return;
   }
   const ph = MS.perHour(now), mins = (now - MS.start) / 60000;
@@ -723,7 +749,7 @@ function showMesos(now, v) {
   $("mesoInfo").textContent = `+${fmt(MS.gained)} mesos in ${Math.round(mins)} min` +
     (MS.sold ? ` · sold ${fmt(MS.sold)}` : "") + (MS.spent ? ` · spent ${fmt(MS.spent)}` : "") +
     (v == null ? " · inventory closed, not counting now" : "");
-  M.mMeso.textContent = ph == null ? `Mesos/h in ${wait}s` : `${fmt(ph)} mesos/h` + (v == null ? " (inv. closed)" : "");
+  M.mMeso.textContent = (ph == null ? `mesos/h in ${wait}s` : `${fmt(ph)} mesos/h`) + (v == null ? " · inv. closed" : "");
 }
 
 function show(now, r) {
@@ -743,10 +769,11 @@ function show(now, r) {
   $("session").textContent = `+${fmt(T.gained)} EXP in ${Math.round(mins)} min` +
     (T.levels ? ` · ${T.levels} level${T.levels > 1 ? "s" : ""} up` : "");
   status(`Reading EXP ${r.value.toLocaleString("en-US")} (${r.pct.toFixed(2)}%) every 5 s.`);
-  M.mRate.textContent = ph == null ? `EXP/h in ${wait}s` : `${fmt(ph)} EXP/h`;
-  M.mPct.textContent = pctH == null ? "" : `· ${pctH.toFixed(1)}%/h`;
-  M.mEta.textContent = lvl ? `Lvl ${lvl + 1} in ${etaTxt}` : "";
-  M.mNow.textContent = nowTxt;
+  M.mRate.textContent = ph == null ? "—" : fmt(ph);
+  M.mPct.textContent = ph == null ? `in ${wait}s` : pctH == null ? "" : `${pctH.toFixed(1)}%/h`;
+  M.mEta.textContent = lvl ? `→ Lv ${lvl + 1} · ${etaTxt}` : "";
+  M.mNow.textContent = (lvl ? `Lv ${lvl} · ` : "") + r.pct.toFixed(2) + "%";
+  M.mFill.style.width = Math.max(0, Math.min(100, r.pct)) + "%";
 }
 
 // A worker keeps the 5 s rhythm when this tab is in the background (page timers get slowed).
@@ -823,7 +850,7 @@ $("reset").onclick = () => {
 // Floating window that stays on top of the game (Document Picture-in-Picture, Chrome/Edge 116+)
 $("pip").onclick = async () => {
   try {
-    const pw = await documentPictureInPicture.requestWindow({ width: 300, height: 165 });
+    const pw = await documentPictureInPicture.requestWindow({ width: 250, height: 128 });
     for (const s of document.querySelectorAll("style")) pw.document.head.appendChild(s.cloneNode(true));
     pw.document.body.style.margin = "0";
     pw.document.body.append(M.mini);
@@ -840,7 +867,6 @@ $("chips").onclick = (e) => {
   if (!m) return;
   windowMin = m;
   for (const b of $("chips").children) b.setAttribute("aria-pressed", +b.dataset.m === m);
-  try { localStorage.setItem("mfw_window", m); } catch (err) {}
 };
 
 // troubleshooting: read one screenshot
