@@ -1339,7 +1339,7 @@ $("start").onclick = async () => {
   video.srcObject = stream; video.muted = true; video.play().catch(() => {});
   track.addEventListener("ended", stop);
   anchor = null; nextLocate = 0; fails = 0; scale = null; search = null; fuzzyGlyphs = false; sessionStart = Date.now();
-  mapVotes = {}; nextMapRead = 0; fillMapList();
+  mapVotes = {}; titleVotes = {}; nextMapRead = 0; fillMapList();
   T.reset(); MS.reset(); mesoAt = null; nextMesoScan = 0; idleFrom = lastMove = null; setPausedLook();
   ticker = startTicker();
   setPaused(false);
@@ -1357,7 +1357,7 @@ const SESS_KEY = "mf_sessions";
 let sessionStart = null;
 // Map: read from the minimap every 15 s; the session gets the map it was read on most while
 // fighting. A name typed in wins for that map and is remembered for its fingerprint.
-let mapVotes = {}, mapSig = null, mapTitle = null, mapManual = null, manualSig = null, nextMapRead = 0;
+let mapVotes = {}, titleVotes = {}, mapSig = null, mapTitle = null, mapManual = null, manualSig = null, nextMapRead = 0;
 const PARTY_KEY = "mf_party";
 const partySize = () => +$("partyIn").value || 1;
 function currentMap() {
@@ -1371,10 +1371,18 @@ function tickMap(fw, fh, now) {
   const sig = title && title.sig;
   if (sig) { mapSig = sig; mapTitle = title; if (manualSig && sig !== manualSig) mapManual = manualSig = null; }   // moved to another map
   const name = currentMap();
-  if (name && paused === null && idleFrom === null) mapVotes[name] = (mapVotes[name] || 0) + 1;
+  const fighting = paused === null && idleFrom === null;
+  if (name && fighting) mapVotes[name] = (mapVotes[name] || 0) + 1;
+  // An unknown map: keep what its title looks like, so the session can be named later.
+  if (!name && title && fighting) { const tv = titleVotes[sig] || (titleVotes[sig] = { title, n: 0 }); tv.n++; }
   const box = $("mapIn");
   if (document.activeElement !== box && !mapManual) box.value = name || "";
-  box.placeholder = mapSig && !name ? "New map: type its name once" : "Map (type it, or open the minimap)";
+  const guess = mapTitle && !name ? readMapWords(mapTitle.words) : "";
+  box.placeholder = mapSig && !name ? `New map${/[a-z]/i.test(guess) ? ` (looks like "${guess}")` : ""}: type its name once` : "Map (type it, or open the minimap)";
+}
+function sessionTitle() {                    // the unknown map seen most, if no map was named
+  const v = Object.values(titleVotes).sort((a, b) => b.n - a.n);
+  return v.length ? v[0].title : null;
 }
 function sessionMap() {
   const v = Object.entries(mapVotes).sort((a, b) => b[1] - a[1]);
@@ -1402,7 +1410,8 @@ function sessionSummary(now) {
   if (mins < 0.5) return null;
   return { at: sessionStart || T.start, mins, exp: T.gained, levels: T.levels,
            lv0: T.first.level, p0: T.first.pct, lv1: T.last.level, p1: T.last.pct,
-           mesos: MS.start !== null ? MS.gained : null, map: sessionMap(), party: partySize() };
+           mesos: MS.start !== null ? MS.gained : null, map: sessionMap(), party: partySize(),
+           title: sessionMap() ? undefined : sessionTitle() || undefined };
 }
 function loadSessions() { try { return JSON.parse(localStorage.getItem(SESS_KEY)) || []; } catch (e) { return []; } }
 function saveSession() {
@@ -1420,6 +1429,10 @@ function sessLine(s) {
 }
 function renderSessions() {
   const list = loadSessions();
+  // Sessions on maps that weren't known then: name them now if the letters are known by now.
+  let named = false;
+  for (const s of list) if (!s.map && s.title) { const n = mapNameOf(s.title); if (n) { s.map = n; delete s.title; named = true; } }
+  if (named) try { localStorage.setItem(SESS_KEY, JSON.stringify(list)); } catch (e) {}
   $("sessEmpty").hidden = list.length > 0; $("sessClear").hidden = !list.length;
   const when = (t) => { const d = new Date(t); return d.toLocaleDateString("en-GB", { day: "numeric", month: "numeric" }) + " " + d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }); };
   const pc = (p) => p == null ? "" : `${(+p).toFixed(1)}%`;
@@ -1437,6 +1450,7 @@ $("sess").onclick = (e) => {
   const m = prompt("Map of this session:", s.map || ""); if (m === null) return;
   const p = prompt("How many were in the party (1-6)?", s.party || 1); if (p === null) return;
   s.map = m.trim() || null; s.party = Math.min(6, Math.max(1, Math.round(+p) || 1));
+  if (s.map && s.title) { rememberMap(s.title.sig, s.map); addMapSample(s.title.words, s.map); delete s.title; }   // learn its letters
   try { localStorage.setItem(SESS_KEY, JSON.stringify(list)); } catch (err) {}
   renderSessions(); fillMapList();
 };
@@ -1464,7 +1478,7 @@ $("stop").onclick = stop;
 $("pause").onclick = M.mPause.onclick = () => { if (stream) setPaused(paused === null); };
 
 $("reset").onclick = () => {
-  saveSession(); sessionStart = Date.now(); mapVotes = {}; nextMapRead = 0;
+  saveSession(); sessionStart = Date.now(); mapVotes = {}; titleVotes = {}; nextMapRead = 0;
   T.reset(); MS.reset(); mesoAt = null; nextMesoScan = 0; idleFrom = lastMove = null; setPausedLook();
   ["rate", "eta", "now"].forEach(id => $(id).textContent = "—");
   $("session").textContent = "";
