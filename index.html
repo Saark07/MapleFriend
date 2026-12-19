@@ -27,17 +27,25 @@ button.main{background:linear-gradient(135deg,var(--violet),var(--mint));color:#
 button.main:hover:not(:disabled){filter:brightness(1.08);background:linear-gradient(135deg,var(--violet),var(--mint))}
 button:disabled{opacity:.4;cursor:default}
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.cols{display:grid;grid-template-columns:1.25fr 1fr;gap:14px;margin-top:14px;align-items:start}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:14px;align-items:start}
 .cols>.card:first-child{grid-row:span 2}
 .sess-head{display:flex;justify-content:space-between;align-items:center}
 #sessClear{min-height:24px;padding:0 10px;font-size:12px;font-weight:500}
 .sess-now{margin-top:8px;padding:8px 11px;border-radius:12px;font-size:13px;background:rgba(108,199,255,.1);border:1px solid rgba(108,199,255,.22);color:#cfe9ff}
 .sess-now b{color:#fff}
-#sess{width:100%;border-collapse:collapse;margin-top:6px;font-size:12.5px}
+#sess{width:100%;border-collapse:collapse;margin-top:6px;font-size:12px}
 #sess th{color:var(--mute);font-weight:600;text-align:left;padding:4px 6px 4px 0;font-size:11px;letter-spacing:.04em;text-transform:uppercase}
-#sess td{padding:5px 6px 5px 0;border-top:1px solid var(--line);white-space:nowrap}
+#sess td{padding:5px 5px 5px 0;border-top:1px solid var(--line);white-space:nowrap}
 #sess td.x{color:var(--sky);font-weight:600} #sess td.m{color:var(--gold)} #sess td.l{color:var(--green)}
 #sessEmpty{margin-top:6px}
+.sess-ctl{display:flex;gap:8px;align-items:center;margin-top:6px}
+#mapIn{flex:1;min-width:0;height:28px;padding:0 10px;border-radius:9px;border:1px solid rgba(255,255,255,.14);background:rgba(0,0,0,.25);color:#fff;font:inherit;font-size:12.5px}
+#mapIn:focus{outline:none;border-color:var(--mint)}
+.sess-ctl label{font-size:12px;color:var(--mute);display:flex;gap:5px;align-items:center}
+#partyIn{height:28px;border-radius:9px;border:1px solid rgba(255,255,255,.14);background:#141a30;color:#fff;font:inherit;font-size:12.5px;padding:0 4px}
+#sess td.mp{max-width:110px;overflow:hidden;text-overflow:ellipsis;cursor:pointer;color:#e6e9ff}
+#sess td.mp:hover{text-decoration:underline dotted}
+#sess .dim{color:var(--mute)} #sess .pty{color:var(--violet);font-size:11.5px}
 @media(max-width:860px){.cols{grid-template-columns:1fr}}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:14px;backdrop-filter:blur(8px)}
 .lbl{color:var(--mute);font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase}
@@ -144,7 +152,9 @@ ol{color:var(--mute);padding-left:20px}
 
     <section class="card" id="sessCard">
       <div class="sess-head"><span class="lbl">Sessions</span><button id="sessClear" hidden>Clear</button></div>
-      <div id="sessNow" class="sess-now" hidden></div>
+      <div id="sessNow" class="sess-now" hidden><div id="sessLine"></div>
+        <div class="sess-ctl"><input id="mapIn" list="mapList" autocomplete="off" placeholder="Map (type it, or open the minimap)"><datalist id="mapList"></datalist>
+          <label>Party <select id="partyIn"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option></select></label></div></div>
       <table id="sess"></table>
       <div id="sessEmpty" class="sub">Each session is summed up here when you press Stop (kept in this browser only).</div>
     </section>
@@ -591,6 +601,93 @@ function matchName(read, names) {
   return hits.length === 1 ? hits[0] : null;
 }
 
+// ---------------------------------------------------------------- map name (minimap title)
+// The minimap's title, top left of the game, is two white lines: the area, then the map
+// ("Shallow Passage" / "Forgotten Hollow"). That font draws its shadow inside the letters, so
+// letters break into uneven pieces and can't be read one by one. Instead the exact pixel shapes
+// of both lines make a fingerprint, and a name typed in once is tied to it (kept in this
+// browser), so the next visit to that map is named by itself.
+const MAPS_KEY = "mf_mapsigs";
+const MAP_SEED = { teqwv5pzmg: "Forgotten Hollow" };   // fingerprints seen while building this
+function mapSigs() { let s = {}; try { s = JSON.parse(localStorage.getItem(MAPS_KEY)) || {}; } catch (e) {} return Object.assign({}, MAP_SEED, s); }
+function rememberMap(sig, name) {
+  let s = {}; try { s = JSON.parse(localStorage.getItem(MAPS_KEY)) || {}; } catch (e) {}
+  s[sig] = name; try { localStorage.setItem(MAPS_KEY, JSON.stringify(s)); } catch (e) {}
+}
+function hash53(str) {                         // cyrb53: a short, stable name for a long string
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (let i = 0; i < str.length; i++) { const c = str.charCodeAt(i); h1 = Math.imul(h1 ^ c, 2654435761); h2 = Math.imul(h2 ^ c, 1597334677); }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+}// Text lines in the top-left corner: [{pieces:[{x0,x1,key}], top}], top to bottom.
+function mapLines(img) {
+  const { width: W, height: H, data: d } = img;
+  const px = new Uint8Array(W * H);
+  for (let i = 0, j = 0; i < W * H; i++, j += 4) px[i] = 299 * d[j] + 587 * d[j + 1] + 114 * d[j + 2] >= TLUMA ? 1 : 0;
+  // Only letter-sized blobs count: the minimap icon, window borders and the like are dropped.
+  const drop = new Uint8Array(W * H), seen = new Uint8Array(W * H), stack = [], blob = [];
+  for (let i0 = 0; i0 < W * H; i0++) {
+    if (!px[i0] || seen[i0]) continue;
+    let x0 = W, x1 = 0, y0 = H, y1 = 0; blob.length = 0; stack.push(i0); seen[i0] = 1;
+    while (stack.length) {
+      const i = stack.pop(), x = i % W, y = (i - x) / W; blob.push(i);
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const xx = x + dx, yy = y + dy, k = yy * W + xx;
+        if (xx >= 0 && xx < W && yy >= 0 && yy < H && px[k] && !seen[k]) { seen[k] = 1; stack.push(k); }
+      }
+    }
+    if (y1 - y0 > 12 || x1 - x0 > 16) blob.forEach(i => drop[i] = 1);
+  }
+  const on = (x, y) => px[y * W + x] === 1 && !drop[y * W + x];
+  const rows = [];
+  for (let y = 0; y < H; y++) { let n = 0; for (let x = 0; x < W; x++) if (on(x, y)) n++; rows.push(n > 0); }
+  const lines = [];
+  for (let y = 0; y < H;) {
+    if (!rows[y]) { y++; continue; }
+    const ya = y; while (y < H && rows[y]) y++;
+    const yb = y;                               // rows ya..yb-1
+    if (yb - ya < 8 || yb - ya > 14) continue;  // the title letters are 9 px (+3 below the line)
+    const pieces = [];
+    for (let x = 0; x < W;) {
+      let col = false; for (let yy = ya; yy < yb && !col; yy++) col = on(x, yy);
+      if (!col) { x++; continue; }
+      const s = x;
+      for (;;) { let c = false; for (let yy = ya; yy < yb && !c; yy++) c = on(x, yy); if (!c || x >= W) break; x++; }
+      const r = [];
+      for (let yy = ya; yy < yb; yy++) { let t = ""; for (let c = s; c < x; c++) t += on(c, yy) ? "#" : "."; r.push(t); }
+      const nz = r.map((t, i) => t.includes("#") ? i : -1).filter(i => i >= 0);
+      pieces.push({ x0: s, x1: x, top: ya + nz[0], bottom: ya + nz[nz.length - 1], rows: r.slice(nz[0], nz[nz.length - 1] + 1).join("/") });
+    }
+    // The line's baseline is where most letters end; keys carry the distance to it (g, y hang below).
+    const cnt = {}; pieces.forEach(p => cnt[p.bottom] = (cnt[p.bottom] || 0) + 1);
+    const base = +Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a])[0];
+    pieces.forEach(p => p.key = `${base - p.bottom}|${p.rows}`);
+    lines.push({ top: ya, pieces });
+  }
+  return lines;
+}
+// The longest run of pieces with no wide gap (the text, not the minimap icon or other bits).
+function lineText(line) {
+  const groups = [[]];
+  line.pieces.forEach((p, i) => { if (i && p.x0 - line.pieces[i - 1].x1 >= 12) groups.push([]); groups[groups.length - 1].push(p); });
+  const g = groups.reduce((a, b) => b.length > a.length ? b : a);
+  return g.length >= 3 ? g : null;
+}
+// Fingerprint of the minimap title: two lines 10-20 px apart that start at the same x. null if not seen.
+function readMapSig(img) {
+  const lines = mapLines(img);
+  for (let i = 0; i + 1 < lines.length; i++) {
+    const gap = lines[i + 1].top - lines[i].top;
+    if (gap < 10 || gap > 20) continue;
+    const a = lineText(lines[i]), b = lineText(lines[i + 1]);
+    if (!a || !b || Math.abs(a[0].x0 - b[0].x0) > 4) continue;
+    const words = (g) => g.map((p, k) => (k && p.x0 - g[k - 1].x1 >= 4 ? " " : "") + p.key).join(",");
+    return hash53(words(a) + "#" + words(b));
+  }
+  return null;
+}
 // ---------------------------------------------------------------- counting
 const CHOICES = [1, 3, 5, 10];
 let windowMin = 3;                          // every visit starts at 3 min (a choice isn't remembered)
@@ -803,6 +900,7 @@ async function tick() {
   if (now - lastHud < 4800) return;           // EXP and mesos: every 5 s
   lastHud = now;
   tickMesos(fw, fh, now);
+  tickMap(fw, fh, now);
   if (!anchor) {
     if (now < nextLocate) return;
     nextLocate = now + 10000;
@@ -1071,6 +1169,7 @@ $("start").onclick = async () => {
   video.srcObject = stream; video.muted = true; video.play().catch(() => {});
   track.addEventListener("ended", stop);
   anchor = null; nextLocate = 0; fails = 0; scale = null; search = null; fuzzyGlyphs = false; sessionStart = Date.now();
+  mapVotes = {}; nextMapRead = 0; fillMapList();
   T.reset(); MS.reset(); mesoAt = null; nextMesoScan = 0; idleFrom = lastMove = null; setPausedLook();
   ticker = startTicker();
   setPaused(false);
@@ -1086,6 +1185,44 @@ $("start").onclick = async () => {
 // (pauses and idle are left out, like the rates). Kept in this browser (localStorage), last 30.
 const SESS_KEY = "mf_sessions";
 let sessionStart = null;
+// Map: read from the minimap every 15 s; the session gets the map it was read on most while
+// fighting. A name typed in wins for that map and is remembered for its fingerprint.
+let mapVotes = {}, mapSig = null, mapManual = null, manualSig = null, nextMapRead = 0;
+const PARTY_KEY = "mf_party";
+const partySize = () => +$("partyIn").value || 1;
+function currentMap() {
+  if (mapManual && (mapSig === null || mapSig === manualSig)) return mapManual;
+  return mapSig ? mapSigs()[mapSig] || null : null;
+}
+function tickMap(fw, fh, now) {
+  if (now < nextMapRead) return;
+  nextMapRead = now + 15000;
+  const sig = readMapSig(ctx.getImageData(0, 0, Math.min(fw, 420), Math.min(fh, 170)));
+  if (sig) { mapSig = sig; if (manualSig && sig !== manualSig) mapManual = manualSig = null; }   // moved to another map
+  const name = currentMap();
+  if (name && paused === null && idleFrom === null) mapVotes[name] = (mapVotes[name] || 0) + 1;
+  const box = $("mapIn");
+  if (document.activeElement !== box && !mapManual) box.value = name || "";
+  box.placeholder = mapSig && !name ? "New map: type its name once" : "Map (type it, or open the minimap)";
+}
+function sessionMap() {
+  const v = Object.entries(mapVotes).sort((a, b) => b[1] - a[1]);
+  return v.length ? v[0][0] : currentMap();
+}
+function fillMapList() {
+  const names = new Set([...Object.values(mapSigs()), ...loadSessions().map(s => s.map).filter(Boolean)]);
+  $("mapList").innerHTML = [...names].sort().map(n => `<option value="${esc(n)}">`).join("");
+}
+const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+$("mapIn").onchange = () => {
+  const v = $("mapIn").value.trim();
+  mapManual = v || null; manualSig = v ? mapSig : null;
+  if (v && mapSig) rememberMap(mapSig, v);
+  if (v) mapVotes[v] = (mapVotes[v] || 0) + 1;
+  fillMapList();
+};
+$("partyIn").value = localStorage.getItem(PARTY_KEY) || "1";
+$("partyIn").onchange = () => { try { localStorage.setItem(PARTY_KEY, $("partyIn").value); } catch (e) {} };
 function sessionSummary(now) {
   if (T.start === null || !T.first || !T.last) return null;
   const end = paused !== null ? paused : idleFrom !== null ? idleFrom : now;   // pauses/idle aren't fighting
@@ -1093,7 +1230,7 @@ function sessionSummary(now) {
   if (mins < 0.5) return null;
   return { at: sessionStart || T.start, mins, exp: T.gained, levels: T.levels,
            lv0: T.first.level, p0: T.first.pct, lv1: T.last.level, p1: T.last.pct,
-           mesos: MS.start !== null ? MS.gained : null };
+           mesos: MS.start !== null ? MS.gained : null, map: sessionMap(), party: partySize() };
 }
 function loadSessions() { try { return JSON.parse(localStorage.getItem(SESS_KEY)) || []; } catch (e) { return []; } }
 function saveSession() {
@@ -1113,18 +1250,32 @@ function renderSessions() {
   const list = loadSessions();
   $("sessEmpty").hidden = list.length > 0; $("sessClear").hidden = !list.length;
   const when = (t) => { const d = new Date(t); return d.toLocaleDateString("en-GB", { day: "numeric", month: "numeric" }) + " " + d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }); };
-  $("sess").innerHTML = !list.length ? "" : "<tr><th>When</th><th>Played</th><th>EXP/h</th><th>Mesos/h</th><th>Level</th></tr>" +
-    list.slice(0, 6).map(s => `<tr><td>${when(s.at)}</td><td>${dur(s.mins)}</td><td class="x">${perH(s.exp, s.mins)}</td>` +
-      `<td class="m">${perH(s.mesos, s.mins)}</td><td class="l">${s.lv0 === s.lv1 ? `${s.lv0}: ${s.p0.toFixed(1)}→${s.p1.toFixed(1)}%` : `${s.lv0} → ${s.lv1} (${s.p1.toFixed(1)}%)`}</td></tr>`).join("");
+  const pc = (p) => p == null ? "" : `${(+p).toFixed(1)}%`;
+  $("sess").innerHTML = !list.length ? "" : "<tr><th>When</th><th>Played</th><th>EXP/h</th><th>Mesos/h</th><th>Level</th><th>Map</th></tr>" +
+    list.slice(0, 6).map((s, i) => `<tr><td>${when(s.at)}</td><td>${dur(s.mins)}</td><td class="x">${perH(s.exp, s.mins)}</td>` +
+      `<td class="m">${perH(s.mesos, s.mins)}</td><td class="l">${s.lv0 === s.lv1 ? `${s.lv0}: ${pc(s.p0)} → ${pc(s.p1)}`
+        : `${s.lv0} (${pc(s.p0)}) → ${s.lv1} (${pc(s.p1)})`}</td>` +
+      `<td class="mp" data-i="${i}" title="${s.map ? esc(s.map) + " · " : ""}Click to change the map or party">${s.party > 1 ? `<span class=pty>👥${s.party}</span> ` : ""}` +
+      `${s.map ? esc(s.map) : "<span class=dim>+ map</span>"}</td></tr>`).join("");
 }
+// A saved session's map and party can be fixed afterwards.
+$("sess").onclick = (e) => {
+  const td = e.target.closest("td.mp"); if (!td) return;
+  const list = loadSessions(), s = list[+td.dataset.i]; if (!s) return;
+  const m = prompt("Map of this session:", s.map || ""); if (m === null) return;
+  const p = prompt("How many were in the party (1-6)?", s.party || 1); if (p === null) return;
+  s.map = m.trim() || null; s.party = Math.min(6, Math.max(1, Math.round(+p) || 1));
+  try { localStorage.setItem(SESS_KEY, JSON.stringify(list)); } catch (err) {}
+  renderSessions(); fillMapList();
+};
 function showSessionNow(now) {                // the running session, averaged over all of it
   const s = sessionSummary(now);
-  $("sessNow").hidden = !s;
-  if (s) $("sessNow").innerHTML = "This session: " + sessLine(s);
+  $("sessNow").hidden = !stream;
+  $("sessLine").innerHTML = "This session: " + (s ? sessLine(s) : "starting…");
 }
 $("sessClear").onclick = () => { if (confirm("Delete the saved sessions?")) { localStorage.removeItem(SESS_KEY); renderSessions(); } };
 window.addEventListener("pagehide", saveSession);   // closing the tab also saves the session
-renderSessions();
+fillMapList(); renderSessions();
 
 function stop() {
   saveSession();
@@ -1141,7 +1292,7 @@ $("stop").onclick = stop;
 $("pause").onclick = M.mPause.onclick = () => { if (stream) setPaused(paused === null); };
 
 $("reset").onclick = () => {
-  saveSession(); sessionStart = Date.now(); $("sessNow").hidden = true;
+  saveSession(); sessionStart = Date.now(); mapVotes = {}; nextMapRead = 0;
   T.reset(); MS.reset(); mesoAt = null; nextMesoScan = 0; idleFrom = lastMove = null; setPausedLook();
   ["rate", "eta", "now"].forEach(id => $(id).textContent = "—");
   $("session").textContent = "";
