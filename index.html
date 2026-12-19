@@ -369,7 +369,13 @@ function readAt(img, a) {
 
 // Level from EXP and %: value / pct = this level's size, which matches one row of the table.
 function levelOf(value, pct) {
-  if (pct < 0.5) return null;
+  if (pct < 0.5) {
+    // Just after a level-up the % has few digits, so the ratio is loose: accept the level only
+    // when it is the one table row inside the range the shown % allows (it's 2 decimals).
+    const lo = value / ((pct + 0.01) / 100), hi = pct > 0.01 ? value / ((pct - 0.01) / 100) : Infinity;
+    const hits = EXP_TABLE.map((n, L) => L && n >= lo && n <= hi ? L : 0).filter(Boolean);
+    return hits.length === 1 ? hits[0] : null;
+  }
   const need = value / (pct / 100), tol = 0.006 / pct + 0.002;
   for (let L = 1; L < EXP_TABLE.length; L++)
     if (Math.abs(EXP_TABLE[L] - need) <= tol * EXP_TABLE[L]) return L;
