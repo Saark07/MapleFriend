@@ -6,45 +6,76 @@
 <title>MapleFriend Web</title>
 <meta name="description" content="EXP per hour and time to the next level for MapleStory Classic, read from a shared game window. Everything stays in this browser tab.">
 <style>
-:root{color-scheme:dark;--bg:#0b1220;--panel:#121b2e;--line:#22304d;--ink:#f5f7fb;--mute:#9aa7c0;--gold:#ffc65c;--green:#7ddc8a;--red:#ff8f8f}
+:root{color-scheme:dark;--bg:#0a0f1f;--panel:rgba(255,255,255,.045);--line:rgba(255,255,255,.09);--ink:#eef2fb;--mute:#9aa6c4;
+  --mint:#4ee6c8;--violet:#9583ff;--sky:#6cc7ff;--green:#8bd94f;--gold:#ffc65c;--red:#ff8f8f}
 *{box-sizing:border-box;min-width:0}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Segoe UI",system-ui,sans-serif;overflow-x:clip}
-main{max-width:980px;margin:0 auto;padding:24px 16px 48px}
-h1{font-size:36px;line-height:1.05;margin:0 0 6px}
-h1 span{color:var(--gold)}
-p{margin:0 0 12px;color:var(--mute);max-width:68ch}
-button{font:inherit;font-size:16px;min-height:44px;padding:0 18px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
-button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
-button.main{background:var(--gold);color:#1b1404;border:0;font-weight:700}
-button:disabled{opacity:.5;cursor:default}
-.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px;margin-top:18px}
-#stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px}
-.big{font-size:40px;font-weight:700;line-height:1.1}
-.lbl{color:var(--mute);font-size:14px}
-.eta{color:var(--gold)}
-#status{margin-top:12px;font-size:14px;color:var(--mute)}
+body{margin:0;min-height:100vh;color:var(--ink);font:15px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;overflow-x:clip;
+  font-variant-numeric:tabular-nums;
+  background:radial-gradient(900px 500px at 8% -10%,rgba(149,131,255,.28),transparent 60%),
+             radial-gradient(800px 500px at 105% 110%,rgba(78,230,200,.18),transparent 60%),var(--bg)}
+main{max-width:1060px;margin:0 auto;padding:16px 18px 24px}
+.top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 16px}
+h1{font-size:26px;line-height:1;margin:0;letter-spacing:-.02em}
+h1 span{background:linear-gradient(90deg,var(--violet),var(--mint));-webkit-background-clip:text;background-clip:text;color:transparent}
+p{margin:0 0 10px;color:var(--mute);max-width:75ch}
+.intro{margin:8px 0 0;font-size:13.5px}
+button{font:inherit;font-size:14px;font-weight:600;min-height:36px;padding:0 14px;border-radius:999px;border:1px solid var(--line);
+  background:rgba(255,255,255,.06);color:var(--ink);cursor:pointer}
+button:hover:not(:disabled){background:rgba(255,255,255,.12)}
+button:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+button.main{background:linear-gradient(135deg,var(--violet),var(--mint));color:#08101f;border:0;box-shadow:0 4px 18px rgba(110,160,255,.3)}
+button.main:hover:not(:disabled){filter:brightness(1.08);background:linear-gradient(135deg,var(--violet),var(--mint))}
+button:disabled{opacity:.4;cursor:default}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.cols{display:grid;grid-template-columns:1.25fr 1fr;gap:14px;margin-top:14px;align-items:start}
+@media(max-width:860px){.cols{grid-template-columns:1fr}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:14px;backdrop-filter:blur(8px)}
+.lbl{color:var(--mute);font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase}
+.sub{color:var(--mute);font-size:13px;margin-top:2px}
+#stats{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.tile{position:relative;overflow:hidden;border-radius:14px;padding:11px 13px;background:rgba(255,255,255,.035);border:1px solid var(--line)}
+.tile::before{content:"";position:absolute;inset:0 auto 0 0;width:3px;background:var(--c)}
+.tile .lbl{color:var(--c)}
+.t-exp{--c:var(--sky)} .t-eta{--c:var(--mint)} .t-now{--c:var(--green)} .t-meso{--c:var(--gold)}
+.big{font-size:28px;font-weight:700;line-height:1.15;letter-spacing:-.02em}
+.t-eta .big{color:var(--mint)} .t-meso .big{color:var(--gold)}
+.bar{height:6px;border-radius:999px;background:rgba(255,255,255,.08);overflow:hidden;margin-top:7px}
+.bar i{display:block;height:100%;width:0;border-radius:inherit;background:linear-gradient(90deg,#8bd94f,#e3e548);transition:width .6s ease}
+.avg{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin-top:12px}
+.hint{color:var(--mute);font-size:12.5px}
+.chips{gap:6px}
+.chips button{min-height:30px;padding:0 12px;font-size:13px}
+.chips button[aria-pressed=true]{background:var(--violet);color:#fff;border-color:transparent}
+#status{margin-top:10px;font-size:13px;color:var(--mute)}
 #status.bad{color:var(--red)}
+#q{width:100%;margin-top:8px;font:inherit;font-size:15px;padding:9px 14px;border-radius:12px;border:1px solid var(--line);background:rgba(0,0,0,.25);color:var(--ink)}
+#q:focus{outline:none;border-color:var(--mint);box-shadow:0 0 0 3px rgba(78,230,200,.18)}
+#sugg{margin-top:8px;gap:6px}
+#sugg button{min-height:28px;padding:0 11px;font-size:13px;font-weight:500}
+#item{margin-top:10px;padding:12px 14px;border-radius:14px;background:linear-gradient(135deg,rgba(255,198,92,.12),rgba(255,198,92,.03));border:1px solid rgba(255,198,92,.22)}
+#iName{font-size:17px;font-weight:700}
+#iPrice{font-size:26px;color:var(--gold)}
+#iNote{font-size:13px;color:#e9dcc0;margin-top:2px}
+#iMore{font-size:12.5px;color:var(--mute);margin-top:6px}
+#pInfo{margin-top:10px;font-size:12px;color:var(--mute)}
 #hud{image-rendering:pixelated;width:100%;max-width:520px;border-radius:6px;border:1px solid var(--line);background:#000;display:block;margin-top:8px}
-.chips button{min-height:36px;padding:0 12px}
-.chips button[aria-pressed=true]{background:var(--gold);color:#1b1404;border-color:var(--gold)}
-details{margin-top:18px}
+details{margin-top:12px;font-size:14px}
 summary{cursor:pointer;color:var(--mute)}
 ol{color:var(--mute);padding-left:20px}
 /* floating window: compact card */
 #mini{font:12px/1.3 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;color:#e8edf7;font-variant-numeric:tabular-nums;
-  background:radial-gradient(130% 150% at 0 0,#1b2744 0,#0b1220 62%);min-height:100vh;padding:9px 12px 10px;
+  background:radial-gradient(130% 150% at 0 0,#272257 0,#0a0f1f 62%);min-height:100vh;padding:9px 12px 10px;
   display:flex;flex-direction:column;gap:6px}
 .m-top{display:flex;align-items:baseline;gap:5px}
 #mRate{font-size:22px;font-weight:700;letter-spacing:-.02em;line-height:1}
 .m-unit{font-size:10px;font-weight:600;letter-spacing:.08em;color:var(--mute)}
-#mPct{margin-left:auto;font-size:11px;font-weight:600;color:var(--gold);background:rgba(255,198,92,.13);padding:2px 8px;border-radius:999px}
+#mPct{margin-left:auto;font-size:11px;font-weight:600;color:#c9bfff;background:rgba(149,131,255,.2);padding:2px 8px;border-radius:999px}
 #mPct:empty{display:none}
 .m-bar{height:5px;border-radius:999px;background:rgba(255,255,255,.08);overflow:hidden}
 #mFill{display:block;height:100%;width:0;border-radius:inherit;background:linear-gradient(90deg,#8bd94f,#e3e548);transition:width .6s ease}
 .m-row{display:flex;justify-content:space-between;gap:8px;color:var(--mute);white-space:nowrap}
 .m-row>span{overflow:hidden;text-overflow:ellipsis}
-#mEta{color:var(--gold);font-weight:600;flex:none}
+#mEta{color:var(--mint);font-weight:600;flex:none}
 .m-meso{justify-content:flex-start;align-items:center;gap:6px;color:#e8edf7}
 .m-coin{width:9px;height:9px;border-radius:50%;flex:none;background:radial-gradient(circle at 35% 35%,#ffe7a0,#d99a1e)}
 #mHover{display:flex;justify-content:space-between;gap:8px;padding:4px 8px;border-radius:8px;background:rgba(255,198,92,.1);color:#ffe3a6}
@@ -55,55 +86,52 @@ ol{color:var(--mute);padding-left:20px}
   display:grid;place-items:center;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.14);color:#e8edf7}
 #mPause:hover{background:rgba(255,255,255,.16)}
 #mini.paused #mRate,#mini.paused .m-bar{opacity:.45}
-#mini.paused #mPct{color:#9fd0ff;background:rgba(120,180,255,.14)}
+#mini.paused #mPct{color:#9fd0ff;background:rgba(108,199,255,.16)}
 #mStatus{font-size:11px;color:#ff9b8a;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 @media(prefers-reduced-motion:no-preference){button{transition:background .15s}}
 </style>
 </head>
 <body>
 <main>
-  <h1>Maple<span>Friend</span> Web</h1>
-  <p>EXP per hour, time to the next level and mesos per hour, read from your game window while you play. Share the MapleStory window once, and keep this tab open. Nothing leaves your computer: the picture is read inside this tab only.</p>
+  <header class="top">
+    <h1>Maple<span>Friend</span></h1>
+    <div class="row">
+      <button class="main" id="start">Share the game window</button>
+      <button id="stop" disabled>Stop</button>
+      <button id="pause" disabled title="Stop counting while you're in town or not fighting">Pause</button>
+      <button id="pip" disabled title="A small window that stays on top of the game">Floating window</button>
+      <button id="reset" disabled>Start counting again</button>
+    </div>
+  </header>
+  <p class="intro">EXP/h, time to level, mesos/h and item prices, read from your game window. Share the MapleStory window once and keep this tab open. Nothing leaves your computer.</p>
 
-  <div class="row">
-    <button class="main" id="start">Share the game window</button>
-    <button id="stop" disabled>Stop</button>
-    <button id="pause" disabled title="Stop counting while you're in town or not fighting">Pause</button>
-    <button id="pip" disabled title="A small window that stays on top of the game">Floating window</button>
-    <button id="reset" disabled>Start counting again</button>
+  <div class="cols">
+    <section class="card" aria-live="polite">
+      <div id="stats">
+        <div class="tile t-exp"><div class="lbl">EXP per hour</div><div class="big" id="rate">—</div><div class="sub" id="pctRate"></div></div>
+        <div class="tile t-eta"><div class="lbl">Next level</div><div class="big" id="eta">—</div><div class="sub" id="session"></div></div>
+        <div class="tile t-now"><div class="lbl">Now</div><div class="big" id="now">—</div><div class="bar"><i id="nowFill"></i></div></div>
+        <div class="tile t-meso"><div class="lbl">Mesos per hour</div><div class="big" id="mesoRate">—</div>
+          <div class="sub" id="mesoInfo">Open your inventory (I) in the game to count mesos.</div></div>
+      </div>
+      <div class="avg"><span class="lbl">Average over</span><div class="row chips" id="chips"></div>
+        <span class="hint">short reacts fast, long is steady</span></div>
+      <div id="status">Not started.</div>
+    </section>
+
+    <section class="card" id="prices">
+      <div class="lbl">Item prices</div>
+      <input id="q" type="search" placeholder="Type an item name, e.g. orange potion" autocomplete="off">
+      <div id="sugg" class="row"></div>
+      <div id="item" hidden>
+        <div id="iName"></div>
+        <div class="big" id="iPrice"></div>
+        <div id="iNote"></div>
+        <div id="iMore"></div>
+      </div>
+      <div id="pInfo">Loading prices…</div>
+    </section>
   </div>
-
-  <section class="card" aria-live="polite">
-    <div id="stats">
-      <div><div class="lbl">EXP per hour</div><div class="big" id="rate">—</div><div class="lbl" id="pctRate"></div></div>
-      <div><div class="lbl">Next level</div><div class="big eta" id="eta">—</div></div>
-      <div><div class="lbl">Now</div><div class="big" id="now">—</div></div>
-    </div>
-    <div id="session" class="lbl" style="margin-top:8px"></div>
-    <div style="margin-top:16px"><div class="lbl">Mesos per hour</div><div class="big" id="mesoRate">—</div>
-      <div class="lbl" id="mesoInfo">Open your inventory (I) in the game to count mesos.</div></div>
-    <div id="status">Not started.</div>
-  </section>
-
-  <section class="card" id="prices">
-    <div class="lbl">Item prices</div>
-    <input id="q" type="search" placeholder="Type an item name, e.g. orange potion" autocomplete="off"
-           style="width:100%;margin-top:6px;font:inherit;font-size:16px;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink)">
-    <div id="sugg" class="row" style="margin-top:8px"></div>
-    <div id="item" hidden style="margin-top:12px">
-      <div style="font-size:20px;font-weight:700" id="iName"></div>
-      <div class="big" id="iPrice" style="font-size:32px"></div>
-      <div class="lbl" id="iNote"></div>
-      <div class="lbl" id="iMore" style="margin-top:6px"></div>
-    </div>
-    <div class="lbl" id="pInfo" style="margin-top:10px;font-size:13px">Loading prices…</div>
-  </section>
-
-  <section class="card">
-    <div class="lbl">Average over the last</div>
-    <div class="row chips" id="chips" style="margin-top:6px"></div>
-    <p style="margin-top:8px;font-size:14px">Short reacts fast but jumps around. Long is steady.</p>
-  </section>
 
   <details>
     <summary>How to use it, and what to do if it doesn't work</summary>
@@ -833,7 +861,7 @@ function setPaused(on) {
 function showPaused(r, why = "Paused") {
   M.mPct.textContent = why;
   M.mNow.textContent = `Lv ${r.level} · ${r.pct.toFixed(2)}%`;
-  M.mFill.style.width = Math.max(0, Math.min(100, r.pct)) + "%";
+  M.mFill.style.width = $("nowFill").style.width = Math.max(0, Math.min(100, r.pct)) + "%";
   $("now").textContent = `LV ${r.level} · ${r.pct.toFixed(2)}%`;
   status(why === "Idle"
     ? "Not fighting (the EXP hasn't moved for 30 s): time and mesos aren't counted until you get EXP again."
@@ -877,7 +905,7 @@ function show(now, r) {
   M.mPct.textContent = ph == null ? `in ${wait}s` : pctH == null ? "" : `${pctH.toFixed(1)}%/h`;
   M.mEta.textContent = lvl ? `→ Lv ${lvl + 1} · ${etaTxt}` : "";
   M.mNow.textContent = (lvl ? `Lv ${lvl} · ` : "") + r.pct.toFixed(2) + "%";
-  M.mFill.style.width = Math.max(0, Math.min(100, r.pct)) + "%";
+  M.mFill.style.width = $("nowFill").style.width = Math.max(0, Math.min(100, r.pct)) + "%";
 }
 
 // A worker keeps the 5 s rhythm when this tab is in the background (page timers get slowed).
@@ -1088,7 +1116,7 @@ $("q").addEventListener("input", () => {
   $("sugg").innerHTML = "";
   for (const it of hits) {
     const b = document.createElement("button");
-    b.textContent = it.n; b.style.minHeight = "36px";
+    b.textContent = it.n;
     b.onclick = () => showItem(it);
     $("sugg").append(b);
   }
