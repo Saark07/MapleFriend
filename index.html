@@ -28,6 +28,16 @@ button.main:hover:not(:disabled){filter:brightness(1.08);background:linear-gradi
 button:disabled{opacity:.4;cursor:default}
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .cols{display:grid;grid-template-columns:1.25fr 1fr;gap:14px;margin-top:14px;align-items:start}
+.cols>.card:first-child{grid-row:span 2}
+.sess-head{display:flex;justify-content:space-between;align-items:center}
+#sessClear{min-height:24px;padding:0 10px;font-size:12px;font-weight:500}
+.sess-now{margin-top:8px;padding:8px 11px;border-radius:12px;font-size:13px;background:rgba(108,199,255,.1);border:1px solid rgba(108,199,255,.22);color:#cfe9ff}
+.sess-now b{color:#fff}
+#sess{width:100%;border-collapse:collapse;margin-top:6px;font-size:12.5px}
+#sess th{color:var(--mute);font-weight:600;text-align:left;padding:4px 6px 4px 0;font-size:11px;letter-spacing:.04em;text-transform:uppercase}
+#sess td{padding:5px 6px 5px 0;border-top:1px solid var(--line);white-space:nowrap}
+#sess td.x{color:var(--sky);font-weight:600} #sess td.m{color:var(--gold)} #sess td.l{color:var(--green)}
+#sessEmpty{margin-top:6px}
 @media(max-width:860px){.cols{grid-template-columns:1fr}}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:14px;backdrop-filter:blur(8px)}
 .lbl{color:var(--mute);font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase}
@@ -131,15 +141,22 @@ ol{color:var(--mute);padding-left:20px}
       </div>
       <div id="pInfo">Loading prices…</div>
     </section>
+
+    <section class="card" id="sessCard">
+      <div class="sess-head"><span class="lbl">Sessions</span><button id="sessClear" hidden>Clear</button></div>
+      <div id="sessNow" class="sess-now" hidden></div>
+      <table id="sess"></table>
+      <div id="sessEmpty" class="sub">Each session is summed up here when you press Stop (kept in this browser only).</div>
+    </section>
   </div>
 
   <details>
     <summary>How to use it, and what to do if it doesn't work</summary>
     <ol>
-      <li>Use Chrome or Edge. Run the game in a window or borderless, at its normal size (not stretched).</li>
+      <li>Use Chrome or Edge. Run the game in a window or borderless (not exclusive full screen). A game drawn bigger than normal (stretched, or Windows display scaling) is detected by itself; at its normal size it reads best.</li>
       <li>Press <b>Share the game window</b>, pick the MapleStory window (or your whole screen), and press Share.</li>
       <li>Press <b>Floating window</b> to keep the numbers on top of the game. Keep this tab open; it can be in the background.</li>
-      <li>If it says it can't find the EXP bar: check the game isn't stretched or scaled, and that the EXP bar at the bottom is visible.</li>
+      <li>If it says it can't find the EXP bar: check that the EXP bar at the bottom is visible. With Windows display scaling above 100% the game can get too blurry to read: right-click the game's .exe → Properties → Compatibility → Change high DPI settings → tick "Override high DPI scaling" → Application.</li>
     </ol>
     <p>What the page is reading from the game right now:</p>
     <canvas id="hud" width="170" height="24" style="width:340px;height:48px;image-rendering:pixelated" aria-label="What is being read from the game"></canvas>
@@ -192,6 +209,29 @@ const GLYPHS = {
 };
 const EXP_RE = /(\d{1,3}(?:,\d{3})*) (\d{1,2}\.\d{2})%/;
 
+// A game drawn bigger than normal (Windows display scaling, a stretched window) is shrunk back
+// before reading, but a smooth stretch can't be undone exactly: a character may come out a pixel
+// off. Then (fuzzyGlyphs) a shape matches the character it is clearly closest to.
+let fuzzyGlyphs = false, fuzzyCut = 0.55, fuzzyLocate = [140, 65];
+const GLYPH_LIST = Object.entries(GLYPHS).map(([k, ch]) => { const r = k.split("/"); return { ch, r, w: r[0].length, h: r.length }; });
+function glyphOf(key) {
+  const exact = GLYPHS[key];
+  if (exact || !fuzzyGlyphs || !key) return exact;
+  const r = key.split("/"), h = r.length, w = r[0].length;
+  if (w < 2 || h < 5) return undefined;     // too small to tell apart (",", ".", noise)
+  let best = null, bd = 1e9, second = 1e9;
+  for (const g of GLYPH_LIST) {
+    if (g.h < 5 || Math.abs(g.w - w) > 1 || Math.abs(g.h - h) > 1) continue;
+    let d = 0;                              // compare on the template's grid (nearest pixel of the read shape)
+    for (let y = 0; y < g.h; y++) {
+      const ry = r[Math.min(h - 1, Math.floor((y + 0.5) * h / g.h))];
+      for (let x = 0; x < g.w; x++) if ((ry[Math.min(w - 1, Math.floor((x + 0.5) * w / g.w))] === "#") !== (g.r[y][x] === "#")) d++;
+    }
+    if (d < bd) { second = bd; bd = d; best = g; } else if (d < second) second = d;
+  }
+  return best && bd <= Math.round(0.15 * best.w * best.h) && second - bd >= 3 ? best.ch : undefined;
+}
+
 // ---------------------------------------------------------------- pixel reading
 // lows: Uint8Array of min(r,g,b) per pixel, width w. Reads the band of rows [y0, y0+h).
 function readBand(lows, w, x0, x1, y0, h, cut) {
@@ -208,7 +248,7 @@ function readBand(lows, w, x0, x1, y0, h, cut) {
     let ch = "?", top = -1;
     if (x - a <= 7) {                      // digits are 5 wide, "%" 7: skip wider shapes
       const g = glyphKey(lows, w, a, x, y0, h, cut);
-      ch = GLYPHS[g.key] || "?";
+      ch = glyphOf(g.key) || "?";
       top = g.top;
     }
     // In the shared (blurred) video two glyphs can touch, e.g. "1" and ",": try to split the
@@ -265,7 +305,9 @@ function toLows(data) {                    // ImageData.data -> min(r,g,b) per p
 function locate(img) {
   const lows = toLows(img.data);
   // white text normally; ~100 grey when a game dialog dims the screen
-  return locateAt(lows, img.width, img.height, 190) || locateAt(lows, img.width, img.height, 85);
+  // (a shrunk-back picture is softer, so its text is less bright)
+  return fuzzyGlyphs ? locateAt(lows, img.width, img.height, fuzzyLocate[0]) || locateAt(lows, img.width, img.height, fuzzyLocate[1])
+    : locateAt(lows, img.width, img.height, 190) || locateAt(lows, img.width, img.height, 85);
 }
 function locateAt(lows, w, h, cut) {
   for (let y0 = h - 10; y0 >= 0; y0--) {
@@ -292,7 +334,7 @@ function readAt(img, a) {
   const lows = toLows(data);
   let max = 0;
   for (let y = 2; y < 12; y++) for (let x = 0; x < w; x++) if (lows[y * w + x] > max) max = lows[y * w + x];
-  const cut = Math.max(60, 0.75 * max);    // relative: works when a game dialog dims the screen
+  const cut = Math.max(60, (fuzzyGlyphs ? fuzzyCut : 0.75) * max);   // relative: works when a game dialog dims the screen
   const { s, pos } = readBand(lows, w, 0, w, 2, 10, cut);
   let m = EXP_RE.exec(s);
   // The number must start where the EXP number starts (crop x 30, or 31 for a "1"). If it starts
@@ -554,11 +596,11 @@ let windowMin = 3;                          // every visit starts at 3 min (a ch
 const T = {
   reset() {
     this.start = null; this.gained = 0; this.history = []; this.levels = 0;
-    this.last = null; this.odd = [];
+    this.last = null; this.odd = []; this.first = null; this.saved = false;
   },
   // one confirmed reading: {value, pct, fill, level}
   offer(r, now) {
-    if (this.start === null) { this.start = now; this.last = r; return; }
+    if (this.start === null) { this.start = now; this.last = r; this.first = r; return; }
     const L = this.last;
     const levelUp = r.level === L.level + 1 && r.pct < L.pct;
     const jump = r.pct - L.pct;
@@ -674,12 +716,84 @@ async function frame() {
   return null;
 }
 
+// ---------------------------------------------------------------- game drawn bigger than normal
+// Windows display scaling (125%, 150%…) or a stretched "full screen" window draws the game bigger
+// than its real pixels. Then every frame is shrunk back by `scale` before anything is read, so
+// all the fixed sizes and character shapes hold again. Shrinking "nearest" undoes a blocky stretch
+// exactly; a smooth (blurry) stretch can't be undone exactly, so `smooth` shrinking is tried too
+// and characters are matched loosely (fuzzyGlyphs).
+let scale = null;                             // {sx, sy, smooth}, or null = drawn 1:1
+let search = null;                            // scale search in progress: {list, i}
+const raw = document.createElement("canvas"), rctx = raw.getContext("2d", { willReadFrequently: true });
+function scaleCandidates(w, h) {
+  const out = [{ sx: 1, sy: 1 }];
+  const add = (sx, sy) => {
+    if (sx < 1.05 || sy < 1.05 || sx > 3.2 || sy > 3.2) return;
+    if (!out.some(c => Math.abs(c.sx - sx) < 0.004 && Math.abs(c.sy - sy) < 0.004)) out.push({ sx, sy });
+  };
+  // Exact when the shared picture is the game stretched from a common game size (also unevenly).
+  for (const [gw, gh] of [[1024, 768], [1280, 720], [1366, 768], [800, 600], [1600, 900], [1920, 1080], [1280, 960], [1280, 1024]]) {
+    add(h / gh, h / gh); add(w / gw, h / gh);
+  }
+  for (const s of [1.25, 1.5, 1.75, 2, 2.25, 2.5, 3]) add(s, s);          // Windows display scaling
+  for (const H of [720, 768, 900, 1080, 1200, 1440, 1600, 2160])            // stretched to a screen
+    for (const g of [600, 720, 768, 1080]) add(H / g, H / g);
+  return out;
+}
+// Shrink `src` (w x h) by candidate c into the work canvas and look for the EXP text there.
+// A find counts only if the EXP text then reads properly (number, % and bar agree on a level).
+function tryScale(src, w, h, c, smooth) {
+  const W = Math.round(w / c.sx), H = Math.round(h / c.sy);
+  if (W < 400 || H < 150) return null;
+  canvas.width = W; canvas.height = H;
+  ctx.imageSmoothingEnabled = smooth; ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(src, 0, 0, W, H);
+  fuzzyGlyphs = c.sx !== 1 || c.sy !== 1;
+  const a = locate(ctx.getImageData(0, 0, W, H));
+  if (!a || a.cx + 36 < 0 || a.textTop < 4 || a.cx + 206 > W || a.textTop + 20 > H) return null;
+  const r = readAt(ctx.getImageData(a.cx + 36, a.textTop - 4, 170, 24), a);
+  return r.value != null && Math.abs(r.pct - r.fill) <= 4 && levelOf(r.value, r.pct) ? { a, r } : null;
+}
+const NOT_FOUND = "Can't find the EXP bar in the shared picture. Check that the game's status bar is visible and the game isn't in exclusive full screen. " +
+  "If Windows display scaling is above 100%, it can blur the game too much to read: right-click the game's .exe → Properties → Compatibility → " +
+  "Change high DPI settings → tick \"Override high DPI scaling\" → Application. Trying again every 10 s.";
+function stepSearch() {
+  const t0 = performance.now(), n = search.list.length * 2;
+  while (search.i < n && performance.now() - t0 < 250) {
+    const c = search.list[search.i >> 1], smooth = (search.i & 1) === 1;
+    search.i++;
+    if (c.sx === 1 && c.sy === 1 && smooth) continue;
+    const hit = tryScale(raw, raw.width, raw.height, c, smooth);
+    if (hit) {
+      scale = c.sx === 1 && c.sy === 1 ? null : { sx: c.sx, sy: c.sy, smooth };
+      anchor = hit.a; search = null; fails = 0; mesoAt = null; nextMesoScan = 0; lastHud = 0;
+      fuzzyGlyphs = !!scale;
+      status(scale ? `Found the EXP bar: the game is drawn at ${Math.round(c.sy * 100)}% size, reading it shrunk back.` : "Found the EXP bar.");
+      return;
+    }
+  }
+  if (search.i >= n) {
+    search = null; scale = null; fuzzyGlyphs = false; nextLocate = Date.now() + 10000;
+    hud.hidden = false; hctx.drawImage(raw, 0, 0, raw.width, raw.height, 0, 0, 170, 24);
+    status(NOT_FOUND, true);
+  } else status(`Looking for the EXP bar… checking whether the game is drawn bigger than normal (${Math.round(search.i / n * 100)}%)`);
+}
+
 async function tick() {
   const f = await frame();
   if (!f) { status("Waiting for a picture from the shared window… (if this stays, the game window may be minimized)", true); return; }
-  const fw = f.displayWidth || f.width || f.videoWidth, fh = f.displayHeight || f.height || f.videoHeight;
-  if (!fw || !fh) { if (f.close) f.close(); status("The shared picture is empty. Share again.", true); return; }
+  const rw = f.displayWidth || f.width || f.videoWidth, rh = f.displayHeight || f.height || f.videoHeight;
+  if (!rw || !rh) { if (f.close) f.close(); status("The shared picture is empty. Share again.", true); return; }
+  if (search) {                               // keep the full picture for the scale search
+    if (raw.width !== rw || raw.height !== rh) { raw.width = rw; raw.height = rh; }
+    rctx.drawImage(f, 0, 0, rw, rh);
+    if (f.close) f.close();
+    stepSearch();
+    return;
+  }
+  const fw = scale ? Math.round(rw / scale.sx) : rw, fh = scale ? Math.round(rh / scale.sy) : rh;
   if (canvas.width !== fw || canvas.height !== fh) { canvas.width = fw; canvas.height = fh; }
+  ctx.imageSmoothingEnabled = !!(scale && scale.smooth); ctx.imageSmoothingQuality = "high";
   ctx.drawImage(f, 0, 0, fw, fh);
   if (f.close) f.close();                     // free the VideoFrame / ImageBitmap right away
   const now = Date.now();
@@ -691,9 +805,9 @@ async function tick() {
     if (now < nextLocate) return;
     nextLocate = now + 10000;
     anchor = locate(ctx.getImageData(0, 0, fw, fh));
-    if (!anchor) {
-      hud.hidden = false; hctx.drawImage(canvas, 0, 0, fw, fh, 0, 0, 170, 24);
-      status(`Can't find the EXP bar in the shared picture (${fw} x ${fh}). Is the game's status bar visible, at normal size (not stretched), and the game not in full screen? Trying again every 10 s.`, true);
+    if (!anchor) {                            // not at the current size: search all sizes (next frames)
+      search = { list: scaleCandidates(rw, rh), i: 0 };
+      status("Looking for the EXP bar…");
       return;
     }
   }
@@ -900,12 +1014,14 @@ function show(now, r) {
   $("now").textContent = nowTxt;
   $("session").textContent = `+${fmt(T.gained)} EXP in ${Math.round(mins)} min` +
     (T.levels ? ` · ${T.levels} level${T.levels > 1 ? "s" : ""} up` : "");
-  status(`Reading EXP ${r.value.toLocaleString("en-US")} (${r.pct.toFixed(2)}%) every 5 s.`);
+  status(`Reading EXP ${r.value.toLocaleString("en-US")} (${r.pct.toFixed(2)}%) every 5 s.` +
+    (scale ? ` The game is drawn at ${Math.round(scale.sy * 100)}% size; reading it shrunk back.` : ""));
   M.mRate.textContent = ph == null ? "—" : fmt(ph);
   M.mPct.textContent = ph == null ? `in ${wait}s` : pctH == null ? "" : `${pctH.toFixed(1)}%/h`;
   M.mEta.textContent = lvl ? `→ Lv ${lvl + 1} · ${etaTxt}` : "";
   M.mNow.textContent = (lvl ? `Lv ${lvl} · ` : "") + r.pct.toFixed(2) + "%";
   M.mFill.style.width = $("nowFill").style.width = Math.max(0, Math.min(100, r.pct)) + "%";
+  showSessionNow(now);
 }
 
 // A worker keeps the 5 s rhythm when this tab is in the background (page timers get slowed).
@@ -952,7 +1068,7 @@ $("start").onclick = async () => {
   video = document.createElement("video");
   video.srcObject = stream; video.muted = true; video.play().catch(() => {});
   track.addEventListener("ended", stop);
-  anchor = null; nextLocate = 0; fails = 0;
+  anchor = null; nextLocate = 0; fails = 0; scale = null; search = null; fuzzyGlyphs = false; sessionStart = Date.now();
   T.reset(); MS.reset(); mesoAt = null; nextMesoScan = 0; idleFrom = lastMove = null; setPausedLook();
   ticker = startTicker();
   setPaused(false);
@@ -963,7 +1079,54 @@ $("start").onclick = async () => {
   setTimeout(maybeTick, 1500);
 };
 
+// ---------------------------------------------------------------- sessions
+// A session = from Share (or "Start counting again") to Stop. Its summary counts fighting time only
+// (pauses and idle are left out, like the rates). Kept in this browser (localStorage), last 30.
+const SESS_KEY = "mf_sessions";
+let sessionStart = null;
+function sessionSummary(now) {
+  if (T.start === null || !T.first || !T.last) return null;
+  const end = paused !== null ? paused : idleFrom !== null ? idleFrom : now;   // pauses/idle aren't fighting
+  const mins = (end - T.start) / 60000;
+  if (mins < 0.5) return null;
+  return { at: sessionStart || T.start, mins, exp: T.gained, levels: T.levels,
+           lv0: T.first.level, p0: T.first.pct, lv1: T.last.level, p1: T.last.pct,
+           mesos: MS.start !== null ? MS.gained : null };
+}
+function loadSessions() { try { return JSON.parse(localStorage.getItem(SESS_KEY)) || []; } catch (e) { return []; } }
+function saveSession() {
+  const s = sessionSummary(Date.now());
+  if (!s || T.saved || s.mins < 2) return;  // too short to say anything
+  T.saved = true;
+  const list = loadSessions(); list.unshift(s);
+  try { localStorage.setItem(SESS_KEY, JSON.stringify(list.slice(0, 30))); } catch (e) { /* storage full or blocked */ }
+  renderSessions();
+}
+const perH = (v, mins) => v == null || mins <= 0 ? "—" : fmt(v / (mins / 60));
+function sessLine(s) {
+  return `${dur(s.mins)} · <b>${perH(s.exp, s.mins)}</b> EXP/h` + (s.mesos != null ? ` · <b>${perH(s.mesos, s.mins)}</b> mesos/h` : "") +
+    ` · Lv ${s.lv0} ${s.p0.toFixed(1)}% → Lv ${s.lv1} ${s.p1.toFixed(1)}%`;
+}
+function renderSessions() {
+  const list = loadSessions();
+  $("sessEmpty").hidden = list.length > 0; $("sessClear").hidden = !list.length;
+  const when = (t) => { const d = new Date(t); return d.toLocaleDateString("en-GB", { day: "numeric", month: "numeric" }) + " " + d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }); };
+  $("sess").innerHTML = !list.length ? "" : "<tr><th>When</th><th>Played</th><th>EXP/h</th><th>Mesos/h</th><th>Level</th></tr>" +
+    list.slice(0, 6).map(s => `<tr><td>${when(s.at)}</td><td>${dur(s.mins)}</td><td class="x">${perH(s.exp, s.mins)}</td>` +
+      `<td class="m">${perH(s.mesos, s.mins)}</td><td class="l">${s.lv0 === s.lv1 ? `${s.lv0}: ${s.p0.toFixed(1)}→${s.p1.toFixed(1)}%` : `${s.lv0} → ${s.lv1} (${s.p1.toFixed(1)}%)`}</td></tr>`).join("");
+}
+function showSessionNow(now) {                // the running session, averaged over all of it
+  const s = sessionSummary(now);
+  $("sessNow").hidden = !s;
+  if (s) $("sessNow").innerHTML = "This session: " + sessLine(s);
+}
+$("sessClear").onclick = () => { if (confirm("Delete the saved sessions?")) { localStorage.removeItem(SESS_KEY); renderSessions(); } };
+window.addEventListener("pagehide", saveSession);   // closing the tab also saves the session
+renderSessions();
+
 function stop() {
+  saveSession();
+  $("sessNow").hidden = true;
   if (ticker) ticker.stop();
   if (stream) stream.getTracks().forEach(t => t.stop());
   if (frameReader) frameReader.cancel().catch(() => {});
@@ -976,6 +1139,7 @@ $("stop").onclick = stop;
 $("pause").onclick = M.mPause.onclick = () => { if (stream) setPaused(paused === null); };
 
 $("reset").onclick = () => {
+  saveSession(); sessionStart = Date.now(); $("sessNow").hidden = true;
   T.reset(); MS.reset(); mesoAt = null; nextMesoScan = 0; idleFrom = lastMove = null; setPausedLook();
   ["rate", "eta", "now"].forEach(id => $(id).textContent = "—");
   $("session").textContent = "";
@@ -1008,13 +1172,21 @@ $("chips").onclick = (e) => {
 function readImage(img) {
   canvas.width = img.naturalWidth; canvas.height = img.naturalHeight;
   ctx.drawImage(img, 0, 0);
-  const a = locate(ctx.getImageData(0, 0, canvas.width, canvas.height));
-  if (!a) return "EXP text not found in this picture.\nSize: " + canvas.width + " x " + canvas.height;
+  let a = locate(ctx.getImageData(0, 0, canvas.width, canvas.height)), note = "";
+  if (!a) {                                   // maybe drawn bigger than normal: try the sizes
+    const W = img.naturalWidth, H = img.naturalHeight, keep = fuzzyGlyphs;
+    outer: for (const c of scaleCandidates(W, H).slice(1)) for (const smooth of [false, true]) {
+      const hit = tryScale(img, W, H, c, smooth);
+      if (hit) { a = hit.a; note = `\nThe game is drawn at ${Math.round(c.sx * 100)}% x ${Math.round(c.sy * 100)}% (${smooth ? "smooth" : "blocky"}); read shrunk back.`; break outer; }
+    }
+    if (!a) { fuzzyGlyphs = keep; return "EXP text not found in this picture, also not at bigger sizes.\nSize: " + W + " x " + H; }
+  }
   const crop = ctx.getImageData(a.cx + 36, a.textTop - 4, 170, 24);
   hud.hidden = false; hctx.putImageData(crop, 0, 0);
   const r = readAt(crop, a);
   const L = r.value != null ? levelOf(r.value, r.pct) : null;
-  return `Found the EXP text: status bar centre x ${a.cx}, text top y ${a.textTop} (picture ${canvas.width} x ${canvas.height}).\n` +
+  fuzzyGlyphs = !!scale;
+  return `Found the EXP text: status bar centre x ${a.cx}, text top y ${a.textTop} (picture ${canvas.width} x ${canvas.height}).${note}\n` +
          `Read: ${r.text}\nEXP ${r.value?.toLocaleString("en-US")}  ${r.pct}%  bar ${r.fill.toFixed(1)}%  level ${L ?? "?"}`;
 }
 function loadShot(url) {
