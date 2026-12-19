@@ -506,9 +506,16 @@ function matchName(read, names) {
   if (names.includes(t)) return t;
   if (read.known < 0.6 * read.total) return null;
   // Capital I and small l are the same shape in this font, so either may stand for the other.
-  const re = new RegExp("^" + [...t].map(c => c === "?" ? ".{0,3}" : c === "l" || c === "I" ? "[lI]"
-    : c.replace(/[.*+^${}()|[\]\\]/g, "\\$&")).join("") + "$");
-  const hits = names.filter(n => re.test(n));
+  const find = (s) => {
+    const re = new RegExp("^" + [...s].map(c => c === "?" ? ".{0,3}" : c === "l" || c === "I" ? "[lI]"
+      : c.replace(/[.*+^${}()|[\]\\]/g, "\\$&")).join("") + "$");
+    return names.filter(n => re.test(n));
+  };
+  let hits = find(t);
+  // The game adds "(F)" / "(M)" to gender-only gear ("Sapphire Fitted Mail (F)"); the price list
+  // doesn't. Such a short last word that wasn't fully read is tried without it.
+  const cut = t.match(/^(.*\S) (\S{1,4})$/);
+  if (!hits.length && cut && cut[2].includes("?") && /^[?()FM]+$/.test(cut[2])) hits = find(cut[1]);
   return hits.length === 1 ? hits[0] : null;
 }
 
@@ -566,7 +573,7 @@ T.reset();
 // Mesos: only pickups count. A drop is "spent" (shop buys); a jump bigger than
 // max(15k, 8 x a typical pickup) is "sold". Neither changes the rate (same rules as the app).
 const MS = {
-  reset() { this.start = null; this.gained = 0; this.history = []; this.last = null; this.steps = []; this.sold = 0; this.spent = 0; },
+  reset() { this.start = null; this.gained = 0; this.pending = 0; this.history = []; this.last = null; this.steps = []; this.sold = 0; this.spent = 0; },
   offer(v, now) {
     if (this.start === null) { this.start = now; this.last = v; return; }
     const d = v - this.last;
@@ -694,6 +701,22 @@ async function tick() {
     showPaused(r);
     return;
   }
+  // Idle: the EXP hasn't moved at all for IDLE_MS (in town, shopping, walking around). Then
+  // neither time nor mesos count, from the last EXP change on, until the EXP moves again.
+  const moved = !T.last || r.value !== T.last.value || r.level !== T.last.level;
+  if (idleFrom !== null) {
+    if (!moved) { T.last = r; showPaused(r, "Idle"); return; }
+    if (lv === T.last.level || lv === T.last.level + 1) {
+      shiftTime(Math.max(0, now - 5000 - idleFrom));   // the first kill back counts with one read of time
+      idleFrom = null; setPausedLook();
+    } else { showPaused(r, "Idle"); return; }           // an odd read doesn't end idle
+  } else if (!moved && lastMove !== null && now - lastMove >= IDLE_MS) {
+    goIdle(lastMove);
+    T.last = r;
+    show(idleFrom, r); showMesos(idleFrom, MS.last);   // freeze the numbers as they were at the last kill
+    showPaused(r, "Idle"); return;
+  }
+  if (moved) { lastMove = now; MS.gained += MS.pending; MS.pending = 0; }
   T.offer(r, now);
   T.mark(now);
   show(now, r);
@@ -744,11 +767,20 @@ function tickMesos(fw, fh, now) {
     const at = findMesoField(ctx.getImageData(0, 0, fw, fh));
     if (at) { mesoAt = at; v = readAtField(at); }
   }
-  if (paused !== null) {                      // paused: follow the mesos without counting them
-    if (v != null && MS.start !== null) MS.last = v;
+  if (paused !== null || idleFrom !== null) { // paused / not fighting: follow the mesos without counting them
+    if (v != null && MS.start !== null) {
+      // While idle, only the latest read's pickup is kept aside: it counts if this read's EXP
+      // shows a kill (the first kill back), and is replaced by the next read otherwise.
+      MS.pending = paused === null && v > MS.last && v - MS.last <= 15000 ? v - MS.last : 0;
+      MS.last = v;
+    }
     return;
   }
+  // A pickup is held back until the EXP moves (a kill) and dropped if idle follows, so selling
+  // to a shop right after fighting never shows as mesos/h. Without EXP reads it counts at once.
+  const g0 = MS.gained;
   if (v != null) MS.offer(v, now);
+  if (lastMove !== null && MS.gained > g0) { MS.pending += MS.gained - g0; MS.gained = g0; }
   MS.mark(now);
   showMesos(now, v);
 }
@@ -756,31 +788,56 @@ function tickMesos(fw, fh, now) {
 // Pause: nothing is counted and the paused time is left out of the rates (all timestamps move
 // forward by the pause length on resume), so walking around town doesn't lower or freeze them.
 let paused = null;                            // time the pause started, or null
+// Automatic idle: EXP unchanged this long = not fighting.
+const IDLE_MS = 30000;
+let idleFrom = null, lastMove = null;        // idle since (= last EXP change), time of last EXP change
+function shiftTime(d) {
+  for (const S of [T, MS]) {
+    if (S.start !== null) S.start += d;
+    for (const h of S.history) h[0] += d;
+  }
+}
+// Going idle: undo what was counted after the last EXP change (e.g. selling to a shop in the
+// 30 s before idle was noticed), so the rates stand exactly as they were at the last kill.
+function goIdle(since) {
+  idleFrom = since;
+  MS.pending = 0;                             // mesos since the last kill were shop sales etc.
+  for (const S of [T, MS]) {
+    if (S.start === null) continue;
+    while (S.history.length && S.history[S.history.length - 1][0] > since) S.history.pop();
+    const h = S.history[S.history.length - 1];
+    if (h && S === MS) MS.gained = h[1];
+  }
+  setPausedLook();
+}
+function setPausedLook() {
+  const on = paused !== null || idleFrom !== null;
+  M.mini.classList.toggle("paused", on);
+  M.mPct.textContent = paused !== null ? "Paused" : idleFrom !== null ? "Idle" : "";
+  if (!on) lastHud = 0;                       // show fresh numbers at once
+}
 function setPaused(on) {
   const now = Date.now();
-  if (on && paused === null) paused = now;
+  if (on && paused === null) { paused = idleFrom !== null ? idleFrom : now; idleFrom = null; }   // idle turns into the pause
   else if (!on && paused !== null) {
-    const d = now - paused;
-    for (const S of [T, MS]) {
-      if (S.start !== null) S.start += d;
-      for (const h of S.history) h[0] += d;
-    }
-    paused = null;
+    shiftTime(now - paused);
+    paused = null; lastMove = now;
   } else return;
   $("pause").textContent = on ? "Resume" : "Pause";
   M.mPause.textContent = on ? "▶\uFE0E" : "❚❚";
   M.mPause.title = on ? "Resume counting" : "Pause counting (in town, not fighting)";
   M.mPause.setAttribute("aria-label", on ? "Resume" : "Pause");
-  M.mini.classList.toggle("paused", on);
-  if (on) { M.mPct.textContent = "Paused"; status("Paused: not counting. Press Resume when you start fighting again."); }
-  else { M.mPct.textContent = ""; status("Counting again."); lastHud = 0; }
+  setPausedLook();
+  status(on ? "Paused: not counting. Press Resume when you start fighting again." : "Counting again.");
 }
-function showPaused(r) {
-  M.mPct.textContent = "Paused";
+function showPaused(r, why = "Paused") {
+  M.mPct.textContent = why;
   M.mNow.textContent = `Lv ${r.level} · ${r.pct.toFixed(2)}%`;
   M.mFill.style.width = Math.max(0, Math.min(100, r.pct)) + "%";
   $("now").textContent = `LV ${r.level} · ${r.pct.toFixed(2)}%`;
-  status("Paused: not counting. Press Resume when you start fighting again.");
+  status(why === "Idle"
+    ? "Not fighting (the EXP hasn't moved for 30 s): time and mesos aren't counted until you get EXP again."
+    : "Paused: not counting. Press Resume when you start fighting again.");
 }
 
 function showMesos(now, v) {
@@ -868,7 +925,7 @@ $("start").onclick = async () => {
   video.srcObject = stream; video.muted = true; video.play().catch(() => {});
   track.addEventListener("ended", stop);
   anchor = null; nextLocate = 0; fails = 0;
-  T.reset(); MS.reset(); mesoAt = null; nextMesoScan = 0;
+  T.reset(); MS.reset(); mesoAt = null; nextMesoScan = 0; idleFrom = lastMove = null; setPausedLook();
   ticker = startTicker();
   setPaused(false);
   $("start").disabled = true; $("stop").disabled = false; $("reset").disabled = false; $("pause").disabled = false;
@@ -891,7 +948,7 @@ $("stop").onclick = stop;
 $("pause").onclick = M.mPause.onclick = () => { if (stream) setPaused(paused === null); };
 
 $("reset").onclick = () => {
-  T.reset(); MS.reset(); mesoAt = null; nextMesoScan = 0;
+  T.reset(); MS.reset(); mesoAt = null; nextMesoScan = 0; idleFrom = lastMove = null; setPausedLook();
   ["rate", "eta", "now"].forEach(id => $(id).textContent = "—");
   $("session").textContent = "";
   status("Counting from now.");
