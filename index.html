@@ -28,7 +28,7 @@ button.main:hover:not(:disabled){filter:brightness(1.08);background:linear-gradi
 button:disabled{opacity:.4;cursor:default}
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .cols{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:14px;align-items:start}
-.cols>.card:first-child{grid-row:span 2}
+#sessCard{grid-column:1/-1}                  /* the sessions table gets the full width */
 .sess-head{display:flex;justify-content:space-between;align-items:center}
 #sessClear{min-height:24px;padding:0 10px;font-size:12px;font-weight:500}
 .sess-now{margin-top:8px;padding:8px 11px;border-radius:12px;font-size:13px;background:rgba(108,199,255,.1);border:1px solid rgba(108,199,255,.22);color:#cfe9ff}
@@ -43,7 +43,7 @@ button:disabled{opacity:.4;cursor:default}
 #mapIn:focus{outline:none;border-color:var(--mint)}
 .sess-ctl label{font-size:12px;color:var(--mute);display:flex;gap:5px;align-items:center}
 #partyIn{height:28px;border-radius:9px;border:1px solid rgba(255,255,255,.14);background:#141a30;color:#fff;font:inherit;font-size:12.5px;padding:0 4px}
-#sess td.mp{max-width:110px;overflow:hidden;text-overflow:ellipsis;cursor:pointer;color:#e6e9ff}
+#sess td.mp{max-width:220px;overflow:hidden;text-overflow:ellipsis;cursor:pointer;color:#e6e9ff}
 #sess td.mp:hover{text-decoration:underline dotted}
 .pot{position:relative;cursor:help;white-space:nowrap}
 .pot>b{color:var(--gold,#ffd166)}
@@ -57,6 +57,7 @@ button:disabled{opacity:.4;cursor:default}
 .pop .pm{min-width:52px;text-align:right;color:var(--gold,#ffd166)}
 .pop .pt{border-top:1px solid rgba(255,255,255,.12);margin-top:4px;padding-top:4px;text-align:right}
 #sess td.us{white-space:nowrap}
+#sess th:last-child,#sess td:last-child{width:1%;text-align:right;padding-right:0}
 #sess .del{background:none;border:0;color:var(--mute);cursor:pointer;font-size:12px;padding:2px 4px;border-radius:6px;opacity:.5}
 #sess tr:hover .del{opacity:1} #sess .del:hover{color:#ff6b81;background:rgba(255,107,129,.12)}
 #sess .dim{color:var(--mute)} #sess .pty{color:var(--violet);font-size:11.5px}
