@@ -45,6 +45,9 @@ button:disabled{opacity:.4;cursor:default}
 #partyIn{height:28px;border-radius:9px;border:1px solid rgba(255,255,255,.14);background:#141a30;color:#fff;font:inherit;font-size:12.5px;padding:0 4px}
 #sess td.mp{max-width:110px;overflow:hidden;text-overflow:ellipsis;cursor:pointer;color:#e6e9ff}
 #sess td.mp:hover{text-decoration:underline dotted}
+.used{display:inline-flex;align-items:center;margin-right:6px;white-space:nowrap}
+.used img{width:18px;height:18px;image-rendering:pixelated;margin-right:1px}
+#sess td.us{white-space:normal;max-width:150px}
 #sess .dim{color:var(--mute)} #sess .pty{color:var(--violet);font-size:11.5px}
 @media(max-width:860px){.cols{grid-template-columns:1fr}}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:14px;backdrop-filter:blur(8px)}
@@ -471,6 +474,114 @@ function readMesoField(img, f) {
   }
   if (!/^\d{1,3}(,\d{3})*$/.test(s)) return null;
   return +s.replace(/,/g, "");
+}
+
+// ---------------------------------------------------------------- inventory slots (Use tab)
+// The slot grid sits at fixed offsets from the mesos field: slots are 32 x 32, the last column
+// starts at field.x + 127, columns every 36 px to the left; 6 rows, the last one starts at
+// field.y - 48, rows every 34 px. The selected tab is pink; the Use tab is at field (+14..+44, -243..-226).
+// Each slot's count is drawn bottom-left in a 9-row font (white-to-light-blue strokes with a black
+// outline): digits start at x+1, top at y+21, 6 px wide ("1" is 3), 2 px apart.
+const IGLYPHS = {
+  ".####./#....#/#....#/#....#/#....#/#....#/#....#/#....#/.####.": "0",
+  "..#/###/..#/..#/..#/..#/..#/..#/..#": "1",
+  ".####./#....#/.....#/.....#/....#./..##../.#..../#...../######": "2",
+  ".####./#....#/.....#/.....#/..###./.....#/.....#/#....#/.####.": "3",
+  "....#./...##./..#.#./.#..#./#...#./######/....#./....#./....#.": "4",
+  "######/#...../#...../#####./.....#/.....#/.....#/#....#/.####.": "5",
+  "..###./.#..../#...../#####./#....#/#....#/#....#/#....#/.####.": "6",
+  "######/.....#/....#./....#./...#../...#../..#.../..#.../.#....": "7",
+  ".####./#....#/#....#/#....#/.####./#....#/#....#/#....#/.####.": "8",
+  ".####./#....#/#....#/#....#/#....#/.#####/.....#/.....#/.####.": "9",
+};
+// Pixels that decide a match: the strokes (must be light) and the black outline around them (must
+// not be). Pixels inside a digit that don't touch a stroke show the icon behind it, so they're ignored.
+const IGLYPH_LIST = Object.entries(IGLYPHS).map(([k, ch]) => {
+  const rows = k.split("/"), w = rows[0].length, on = [], off = [];
+  const isOn = (c, r) => r >= 0 && r < 9 && c >= 0 && c < w && rows[r][c] === "#";
+  for (let r = -1; r <= 9; r++) for (let c = -1; c <= w; c++) {
+    if (isOn(c, r)) { on.push([c, r]); continue; }
+    if (isOn(c - 1, r) || isOn(c + 1, r) || isOn(c, r - 1) || isOn(c, r + 1)) off.push([c, r]);   // the outline is 4-connected
+  }
+  return { ch, w, on, off };
+});
+const INV_SLOT = 32, INV_DX = 36, INV_DY = 34, INV_ROWS = 6;
+// Strokes are luma >= ~195, the outline ~0: brightness alone (colour is softened in the video).
+const invFill = (d, j) => 0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2] >= 120;
+// Count of the slot at (sx, sy) in img, or null (no number: empty slot, equipment, covered).
+function readSlotCount(img, sx, sy) {
+  const { width: W, data: d } = img;
+  let s = "", x = sx + 1;
+  for (let n = 0; n < 4; n++) {
+    let best = null, bd = 4, tie = false;   // up to 3 pixels off (video blur, icon edges)
+    for (const g of IGLYPH_LIST) {
+      if (x + g.w > sx + INV_SLOT) continue;
+      let dd = 0;
+      const at = (c, r) => invFill(d, ((sy + 21 + r) * W + x + c) * 4);
+      for (const [c, r] of g.on) if (!at(c, r) && ++dd >= 4) break;
+      if (dd < 4) for (const [c, r] of g.off) if (at(c, r) && ++dd >= 4) break;
+      if (dd < bd) { bd = dd; best = g; tie = false; } else if (dd === bd && best && best.ch !== g.ch) tie = true;
+    }
+    if (!best || tie) break;
+    s += best.ch; x += best.w + 2;
+  }
+  return s && s[0] !== "0" ? +s : null;
+}
+// Icon look: mean colour of 4 x 4 blocks over the slot, leaving out the count's corner
+// (bottom-left, up to 3 digits). Many potions share the bottle top, so the bottom part matters.
+function slotFeat(img, sx, sy) {
+  const { width: W, data: d } = img, f = [];
+  for (let by = 0; by < 32; by += 4) for (let bx = 0; bx < 32; bx += 4) {
+    if (by >= 20 && bx < 24) continue;
+    let r = 0, g = 0, b = 0;
+    for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) {
+      const j = ((sy + by + y) * W + sx + bx + x) * 4; r += d[j]; g += d[j + 1]; b += d[j + 2];
+    }
+    f.push(r >> 4, g >> 4, b >> 4);
+  }
+  return f;
+}
+const featDist = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += Math.abs(a[i] - b[i]); return s / a.length; };
+// An empty slot is the plain slot colour (225,223,213) almost everywhere.
+function slotEmpty(img, sx, sy) {
+  const { width: W, data: d } = img;
+  let n = 0;
+  for (let y = 2; y < 30; y += 2) for (let x = 2; x < 30; x += 2) {
+    const j = ((sy + y) * W + sx + x) * 4;
+    if (Math.abs(d[j] - 225) + Math.abs(d[j + 1] - 223) + Math.abs(d[j + 2] - 213) < 30) n++;
+  }
+  return n >= 190;   // of 196
+}
+// Read the grid of an inventory whose mesos field is f (coordinates in img). Returns null unless
+// the Use tab is the selected one. Slots: {c, r, x, y, count, feat, empty}; c counts from the left.
+function readInvGrid(img, f) {
+  const { width: W, height: H, data: d } = img;
+  let pink = 0, all = 0;
+  for (let y = f.y - 240; y < f.y - 228; y += 2) for (let x = f.x + 17; x < f.x + 42; x += 2) {
+    if (x < 0 || y < 0 || x >= W || y >= H) continue;
+    const j = (y * W + x) * 4; all++;
+    if (d[j] > 190 && d[j + 1] < 150 && d[j + 2] < 175 && d[j] - d[j + 1] > 80) pink++;
+  }
+  if (!all || pink < 0.5 * all) return null;
+  const cols = [];
+  for (let k = 0; k < 8; k++) {
+    const x = f.x + 127 - INV_DX * k;
+    if (x < 2) break;
+    let white = 0;   // the gap left of a slot column is white (>= 212) top to bottom
+    for (let r = 0; r < INV_ROWS; r++) { const j = ((f.y - 48 - INV_DY * r + 16) * W + x - 3) * 4; if (d[j] >= 205 && d[j + 1] >= 205 && d[j + 2] >= 205) white++; }
+    if (white < 5) break;
+    cols.unshift(x);
+  }
+  const slots = [];
+  cols.forEach((x, c) => {
+    for (let r = 0; r < INV_ROWS; r++) {
+      const y = f.y - 48 - INV_DY * (INV_ROWS - 1 - r);
+      if (y < 0) continue;
+      const empty = slotEmpty(img, x, y);
+      slots.push({ c: c - cols.length, r, x, y, empty, count: empty ? null : readSlotCount(img, x, y), feat: empty ? null : slotFeat(img, x, y) });
+    }
+  });
+  return slots;
 }
 
 // ---------------------------------------------------------------- hover: tooltip titles
@@ -1070,6 +1181,7 @@ async function tick() {
   if (now - lastHud < 4800) return;           // EXP and mesos: every 5 s
   lastHud = now;
   tickMesos(fw, fh, now);
+  tickInv(fw, fh);
   tickMap(fw, fh, now);
   if (!anchor) {
     if (now < nextLocate) return;
@@ -1153,6 +1265,7 @@ function scanTooltip(fw, fh, now) {
     const name = matchName(read, names);
     $("tipDebug").textContent = `Last tooltip read: "${read.text}"` + (name ? ` → ${name}` : " → no single item matches");
     if (!name) continue;
+    nameSlotFromTooltip(dot, name);
     hoverAt = now;
     if (name !== hoverName) {
       hoverName = name;
@@ -1195,6 +1308,106 @@ function tickMesos(fw, fh, now) {
   if (lastMove !== null && MS.gained > g0) { MS.pending += MS.gained - g0; MS.gained = g0; }
   MS.mark(now);
   showMesos(now, v);
+}
+
+// Items used (potions etc.), from the inventory's Use tab, read with the mesos every 5 s.
+// Each item is known by its icon; its count is the sum of its stacks. Only drops count as used:
+// picking up or buying raises the count and is ignored. A drop counts only when the layout is
+// the same as last time (not scrolled or moved): the item's stacks are in the same slots, or a
+// stack ran out and its slot is empty now. With the inventory closed or on another tab nothing
+// is read; when it is open again, what was used meanwhile counts (the counts are compared).
+// Counting starts once the EXP first moves. Pausing (the button) stops it; idle doesn't
+// (drinking in town between fights still uses potions).
+const ICON_NAMES_KEY = "mf_iconnames";
+let invItems = [], invGeom = null;            // invItems: {feat, total, pos, used, img, icon, name}
+const INV_SAME = 5;                           // icon look distance below which two slots are one item
+function iconNames() { try { return JSON.parse(localStorage.getItem(ICON_NAMES_KEY)) || []; } catch (e) { return []; } }
+function nameForFeat(feat) {
+  let best = null, bd = INV_SAME;
+  for (const e of iconNames()) { const dd = featDist(e.f, feat); if (dd < bd) { bd = dd; best = e.n; } }
+  return best;
+}
+function rememberIconName(it, name) {
+  it.name = name;
+  const list = iconNames().filter(e => featDist(e.f, it.feat) >= INV_SAME);
+  list.unshift({ f: it.feat, n: name });
+  try { localStorage.setItem(ICON_NAMES_KEY, JSON.stringify(list.slice(0, 200))); } catch (e) {}
+}
+function slotIcon(img, s) {                   // 32 x 32 picture of the slot, for the summary
+  const c = document.createElement("canvas"); c.width = c.height = 32;
+  const part = new ImageData(32, 32);
+  for (let y = 0; y < 32; y++) part.data.set(img.data.subarray(((s.y + y) * img.width + s.x) * 4, ((s.y + y) * img.width + s.x + 32) * 4), y * 128);
+  c.getContext("2d").putImageData(part, 0, 0);
+  return c.toDataURL("image/png");
+}
+function tickInv(fw, fh) {
+  if (!mesoAt) return;
+  const f = mesoAt, x0 = Math.max(0, f.x - 300), y0 = Math.max(0, f.y - 250);
+  const w = Math.min(fw, f.x + f.w + 2) - x0, h = Math.min(fh, f.y + 2) - y0;
+  if (w <= 0 || h <= 0) return;
+  const img = ctx.getImageData(x0, y0, w, h);
+  const slots = readInvGrid(img, { x: f.x - x0, y: f.y - y0, w: f.w, h: f.h });
+  if (!slots) { invGeom = null; return; }
+  const empty = new Set(slots.filter(s => s.empty).map(s => s.c + "," + s.r));
+  const seen = new Map();                     // item -> {total, pos[]}
+  for (const s of slots) {
+    if (s.count == null || !s.feat) continue;
+    let it = null, bd = INV_SAME;
+    for (const k of invItems) { const dd = featDist(k.feat, s.feat); if (dd < bd) { bd = dd; it = k; } }
+    if (!it) { it = { feat: s.feat, total: null, pos: null, used: 0, name: nameForFeat(s.feat) }; invItems.push(it); }
+    if (!it.img) it.img = slotIcon(img, s);
+    s.item = it;
+    const v = seen.get(it) || { total: 0, pos: [] };
+    v.total += s.count; v.pos.push(s.c + "," + s.r); seen.set(it, v);
+  }
+  invGeom = { x0, y0, slots };
+  // Counting starts with the first EXP gain of the session (potions drunk before fighting don't count).
+  const counting = paused === null && T.start !== null && (T.gained > 0 || T.levels > 0);
+  // Same view as last time = at least two items still in exactly the same slots.
+  let same = 0;
+  for (const [it, v] of seen) if (it.pos && it.pos.join() === v.pos.join()) same++;
+  for (const [it, v] of seen) {
+    if (counting && it.total != null && it.pos) {
+      const kept = it.pos.join() === v.pos.join() ||
+        (v.pos.every(p => it.pos.includes(p)) && it.pos.filter(p => !v.pos.includes(p)).every(p => empty.has(p)));
+      if (kept && v.total < it.total) it.used += it.total - v.total;
+    }
+    it.total = v.total; it.pos = v.pos;
+  }
+  for (const it of invItems) {                // all stacks gone: used up (if their slots are empty now)
+    if (seen.has(it) || !it.pos || same < 2) continue;
+    if (it.pos.every(p => empty.has(p))) {
+      if (counting && it.total) it.used += it.total;
+      it.total = 0; it.pos = null;
+    }
+  }
+}
+// A tooltip read while the inventory is open names the item under the cursor: the tooltip opens
+// down-right of the cursor, so it's the nearest slot up-left of the tooltip's dot.
+function nameSlotFromTooltip(dot, name) {
+  if (!invGeom) return;
+  let best = null, bd = 49;
+  for (const s of invGeom.slots) {
+    if (!s.item) continue;
+    const sx = invGeom.x0 + s.x, sy = invGeom.y0 + s.y;
+    const dx = dot.x0 - sx, dy = dot.y0 - sy;
+    if (dx < 0 || dy < 0 || dx > 48 || dy > 48) continue;
+    if (Math.max(dx, dy) < bd) { bd = Math.max(dx, dy); best = s.item; }
+  }
+  if (best && best.name !== name) rememberIconName(best, name);
+}
+function usedItems() {
+  return invItems.filter(it => it.used > 0).sort((a, b) => b.used - a.used).map(it => {
+    const p = it.name && window.MF_findItem ? (window.MF_findItem(it.name) || {}).p : null;
+    return { name: it.name || null, n: it.used, p: p || null, icon: it.img };
+  });
+}
+function resetUsed() { for (const it of invItems) it.used = 0; }
+function usedHtml(list) {
+  if (!list || !list.length) return "";
+  const cost = list.reduce((s, u) => s + (u.p ? u.p * u.n : 0), 0);
+  return list.map(u => `<span class="used" title="${esc(u.name || "Hover it in the inventory once to name it")}${u.p ? ` · ${fmt(u.p)} each` : ""}">` +
+    `<img src="${u.icon}" alt="">×${u.n}</span>`).join("") + (cost ? ` <span class="dim">≈ ${fmt(cost)}</span>` : "");
 }
 
 // Pause: nothing is counted and the paused time is left out of the rates (all timestamps move
@@ -1339,7 +1552,7 @@ $("start").onclick = async () => {
   video.srcObject = stream; video.muted = true; video.play().catch(() => {});
   track.addEventListener("ended", stop);
   anchor = null; nextLocate = 0; fails = 0; scale = null; search = null; fuzzyGlyphs = false; sessionStart = Date.now();
-  mapVotes = {}; titleVotes = {}; nextMapRead = 0; fillMapList();
+  mapVotes = {}; titleVotes = {}; nextMapRead = 0; fillMapList(); resetUsed(); invGeom = null;
   T.reset(); MS.reset(); mesoAt = null; nextMesoScan = 0; idleFrom = lastMove = null; setPausedLook();
   ticker = startTicker();
   setPaused(false);
@@ -1411,7 +1624,8 @@ function sessionSummary(now) {
   return { at: sessionStart || T.start, mins, exp: T.gained, levels: T.levels,
            lv0: T.first.level, p0: T.first.pct, lv1: T.last.level, p1: T.last.pct,
            mesos: MS.start !== null ? MS.gained : null, map: sessionMap(), party: partySize(),
-           title: sessionMap() ? undefined : sessionTitle() || undefined };
+           title: sessionMap() ? undefined : sessionTitle() || undefined,
+           used: usedItems() };
 }
 function loadSessions() { try { return JSON.parse(localStorage.getItem(SESS_KEY)) || []; } catch (e) { return []; } }
 function saveSession() {
@@ -1436,12 +1650,12 @@ function renderSessions() {
   $("sessEmpty").hidden = list.length > 0; $("sessClear").hidden = !list.length;
   const when = (t) => { const d = new Date(t); return d.toLocaleDateString("en-GB", { day: "numeric", month: "numeric" }) + " " + d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }); };
   const pc = (p) => p == null ? "" : `${(+p).toFixed(1)}%`;
-  $("sess").innerHTML = !list.length ? "" : "<tr><th>When</th><th>Played</th><th>EXP/h</th><th>Mesos/h</th><th>Level</th><th>Map</th></tr>" +
+  $("sess").innerHTML = !list.length ? "" : "<tr><th>When</th><th>Played</th><th>EXP/h</th><th>Mesos/h</th><th>Level</th><th>Map</th><th>Used</th></tr>" +
     list.slice(0, 6).map((s, i) => `<tr><td>${when(s.at)}</td><td>${dur(s.mins)}</td><td class="x">${perH(s.exp, s.mins)}</td>` +
       `<td class="m">${perH(s.mesos, s.mins)}</td><td class="l">${s.lv0 === s.lv1 ? `${s.lv0}: ${pc(s.p0)} → ${pc(s.p1)}`
         : `${s.lv0} (${pc(s.p0)}) → ${s.lv1} (${pc(s.p1)})`}</td>` +
       `<td class="mp" data-i="${i}" title="${s.map ? esc(s.map) + " · " : ""}Click to change the map or party">${s.party > 1 ? `<span class=pty>👥${s.party}</span> ` : ""}` +
-      `${s.map ? esc(s.map) : "<span class=dim>+ map</span>"}</td></tr>`).join("");
+      `${s.map ? esc(s.map) : "<span class=dim>+ map</span>"}</td><td class="us">${s.used ? usedHtml(s.used) || "—" : ""}</td></tr>`).join("");
 }
 // A saved session's map and party can be fixed afterwards.
 $("sess").onclick = (e) => {
@@ -1457,7 +1671,8 @@ $("sess").onclick = (e) => {
 function showSessionNow(now) {                // the running session, averaged over all of it
   const s = sessionSummary(now);
   $("sessNow").hidden = !stream;
-  $("sessLine").innerHTML = "This session: " + (s ? sessLine(s) : "starting…");
+  const used = usedHtml(usedItems());
+  $("sessLine").innerHTML = "This session: " + (s ? sessLine(s) : "starting…") + (used ? `<br>Used: ${used}` : "");
 }
 $("sessClear").onclick = () => { if (confirm("Delete the saved sessions?")) { localStorage.removeItem(SESS_KEY); renderSessions(); } };
 window.addEventListener("pagehide", saveSession);   // closing the tab also saves the session
@@ -1478,7 +1693,7 @@ $("stop").onclick = stop;
 $("pause").onclick = M.mPause.onclick = () => { if (stream) setPaused(paused === null); };
 
 $("reset").onclick = () => {
-  saveSession(); sessionStart = Date.now(); mapVotes = {}; titleVotes = {}; nextMapRead = 0;
+  saveSession(); sessionStart = Date.now(); mapVotes = {}; titleVotes = {}; nextMapRead = 0; resetUsed();
   T.reset(); MS.reset(); mesoAt = null; nextMesoScan = 0; idleFrom = lastMove = null; setPausedLook();
   ["rate", "eta", "now"].forEach(id => $(id).textContent = "—");
   $("session").textContent = "";
