@@ -45,9 +45,18 @@ button:disabled{opacity:.4;cursor:default}
 #partyIn{height:28px;border-radius:9px;border:1px solid rgba(255,255,255,.14);background:#141a30;color:#fff;font:inherit;font-size:12.5px;padding:0 4px}
 #sess td.mp{max-width:110px;overflow:hidden;text-overflow:ellipsis;cursor:pointer;color:#e6e9ff}
 #sess td.mp:hover{text-decoration:underline dotted}
-.used{display:inline-flex;align-items:center;margin-right:6px;white-space:nowrap}
-.used img{width:18px;height:18px;image-rendering:pixelated;margin-right:1px}
-#sess td.us{white-space:normal;max-width:150px}
+.pot{position:relative;cursor:help;white-space:nowrap}
+.pot>b{color:var(--gold,#ffd166)}
+.pot .pop{display:none;position:absolute;right:0;top:100%;z-index:50;min-width:250px;max-width:320px;padding:8px 10px;margin-top:4px;
+  background:#11162b;border:1px solid rgba(255,255,255,.18);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.5);white-space:normal;text-align:left;font-size:12px}
+.pot:hover .pop{display:block}
+.pop .ph{color:var(--mute);font-size:11px;text-transform:uppercase;letter-spacing:.05em;margin:4px 0 2px}
+.pop .pr{display:flex;align-items:center;gap:6px;padding:1px 0}
+.pop .pr img{width:22px;height:22px;image-rendering:pixelated}
+.pop .pn{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pop .pm{min-width:52px;text-align:right;color:var(--gold,#ffd166)}
+.pop .pt{border-top:1px solid rgba(255,255,255,.12);margin-top:4px;padding-top:4px;text-align:right}
+#sess td.us{white-space:nowrap}
 #sess .dim{color:var(--mute)} #sess .pty{color:var(--violet);font-size:11.5px}
 @media(max-width:860px){.cols{grid-template-columns:1fr}}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:14px;backdrop-filter:blur(8px)}
@@ -1280,7 +1289,7 @@ async function tick() {
     show(idleFrom, r); showMesos(idleFrom, MS.last);   // freeze the numbers as they were at the last kill
     showPaused(r, "Idle"); return;
   }
-  if (moved) { lastMove = now; MS.gained += MS.pending; MS.pending = 0; }
+  if (moved) { lastMove = now; MS.gained += MS.pending; MS.pending = 0; commitGot(); }
   T.offer(r, now);
   T.mark(now);
   show(now, r);
@@ -1350,21 +1359,26 @@ function tickMesos(fw, fh, now) {
   showMesos(now, v);
 }
 
-// Items used (potions etc.), from the inventory's Use tab, read with the mesos every 5 s.
-// Each item is known by its icon; its count is the sum of its stacks. Only drops count as used:
-// picking up or buying raises the count and is ignored. A drop counts only when the layout is
-// the same as last time (not scrolled or moved): the item's stacks are in the same slots, or a
-// stack ran out and its slot is empty now. With the inventory closed or on another tab nothing
-// is read; when it is open again, what was used meanwhile counts (the counts are compared).
-// Counting starts once the EXP first moves. Pausing (the button) stops it; idle doesn't
-// (drinking in town between fights still uses potions).
+// Potions (Use tab items), read from the inventory with the mesos every 5 s. Each item is known
+// by its icon; its count is the sum of its stacks. Changes count only when the layout is the same
+// as last time (not scrolled or moved): the item's stacks are in the same slots, plus slots that
+// were empty before (a new stack) or are empty now (a stack ran out).
+// - Used = drops. Counted from the first EXP gain on, unless paused (idle still counts: drinking
+//   in town between fights still uses potions). With the inventory closed or on another tab
+//   nothing is read; when it is open again, what was used meanwhile counts.
+// - Received = rises while fighting (drops picked up). Like mesos pickups, a rise waits for the
+//   next EXP change and is dropped if idle follows, so buying in a shop never counts.
+// The cost counts used potions only, at the usual Free Market price.
 const ICON_NAMES_KEY = "mf_iconnames";
-let invItems = [], invGeom = null;            // invItems: {feat, total, pos, used, img, icon, name}
+// Icons named in advance (from the owner's screenshots), so these need no hovering. ICON_SEED-BEGIN
+const ICON_SEED = [{"f":[216,213,202,171,166,151,158,155,144,220,217,207,220,217,207,220,217,207,220,217,207,220,217,207,178,175,167,143,127,70,171,163,134,147,151,147,182,181,173,225,223,213,225,223,213,225,223,213,220,217,207,108,113,106,155,170,171,197,212,214,226,232,232,163,167,163,225,223,213,225,223,213,220,217,207,196,195,186,119,130,131,204,163,114,225,172,112,244,217,184,164,152,135,225,223,213,220,217,207,225,223,213,145,108,67,216,109,4,226,112,4,230,122,11,222,150,74,164,164,158,211,123,26,164,164,158,144,130,113,224,222,212,161,159,152,216,214,205],"n":"Orange Potion"},{"f":[216,213,202,171,166,151,158,155,144,220,217,207,220,217,207,220,217,207,220,217,207,220,217,207,178,175,167,143,127,70,171,163,134,147,151,147,182,181,173,225,223,213,225,223,213,225,223,213,220,217,207,108,113,106,155,170,171,197,212,214,226,232,232,163,167,163,225,223,213,225,223,213,220,217,207,196,195,186,120,138,145,209,221,224,229,240,240,245,249,249,165,168,164,225,223,213,220,217,207,225,223,213,152,156,157,234,235,239,241,242,244,243,245,245,234,241,242,159,160,156,219,225,227,159,160,156,137,144,142,224,222,212,161,159,152,216,214,205],"n":"White Potion"},{"f":[216,213,202,171,166,151,158,155,144,220,217,207,220,217,207,220,217,207,220,217,207,220,217,207,178,175,167,143,127,70,171,163,134,147,151,147,182,181,173,225,223,213,225,223,213,225,223,213,220,217,207,108,113,106,155,170,171,197,212,214,226,232,232,163,167,163,225,223,213,225,223,213,220,217,207,196,195,186,106,124,146,102,111,226,106,112,240,172,187,249,133,138,164,225,223,213,220,217,207,225,223,213,60,64,163,0,0,233,0,0,242,8,11,249,53,70,243,164,164,158,23,25,239,164,164,158,109,112,150,224,222,212,161,159,152,216,214,205],"n":"Blue Potion"},{"f":[216,213,202,192,189,180,220,217,207,220,217,207,220,217,207,220,217,207,220,217,207,220,217,207,192,189,180,135,121,70,126,129,117,196,195,186,225,223,213,225,223,213,225,223,213,225,223,213,220,217,207,89,95,86,146,165,170,178,187,185,210,209,199,225,223,213,225,223,213,225,223,213,220,217,207,196,195,186,96,155,122,31,201,91,129,184,152,167,171,167,182,182,174,225,223,213,220,217,207,225,223,213,210,209,199,88,150,110,31,211,96,80,244,143,65,225,128,182,183,177,4,225,88,111,163,129,11,162,60,147,159,149,111,125,114,212,210,201],"n":"Destructive Potion"},{"f":[216,213,202,220,217,207,220,217,207,220,217,207,220,217,207,220,217,207,220,217,207,220,217,207,220,217,207,225,223,213,225,223,213,184,183,159,172,169,133,225,223,213,225,223,213,225,223,213,220,217,207,225,223,213,188,187,143,239,239,85,255,244,0,180,165,79,225,223,213,225,223,213,220,217,207,196,195,186,223,223,122,255,255,69,255,250,0,255,229,0,172,165,133,225,223,213,220,217,207,182,181,173,239,239,95,255,255,0,255,252,0,255,221,0,174,164,119,225,223,213,210,209,199,225,223,213,211,209,200,224,222,212,161,159,152,216,214,205],"n":"Lemon"},{"f":[216,213,202,171,166,151,158,155,144,220,217,207,220,217,207,220,217,207,220,217,207,220,217,207,178,175,167,143,127,70,171,163,134,147,151,147,182,181,173,225,223,213,225,223,213,225,223,213,220,217,207,108,113,106,155,170,171,197,212,214,226,232,232,163,167,163,225,223,213,225,223,213,220,217,207,196,195,186,114,124,131,177,111,114,195,112,112,228,180,180,156,137,134,225,223,213,220,217,207,225,223,213,118,64,64,158,0,0,168,0,0,175,10,10,179,68,68,164,164,158,155,25,25,164,164,158,132,112,109,224,222,212,161,159,152,216,214,205],"n":"Red Potion"},{"f":[216,213,202,220,217,207,220,217,207,220,217,207,220,217,207,220,217,207,220,217,207,220,217,207,220,217,207,225,223,213,225,223,213,225,223,213,225,223,213,225,223,213,225,223,213,225,223,213,220,217,207,225,223,213,225,223,213,182,181,173,153,147,135,175,171,160,196,195,186,225,223,213,220,217,207,154,153,146,131,101,79,142,95,53,160,115,54,143,108,42,177,134,96,172,167,152,118,110,86,171,141,80,177,137,58,181,151,68,149,125,49,144,128,65,151,138,73,96,89,52,96,90,76,196,195,186,211,209,200,224,222,212,161,159,152,216,214,205],"n":"Unagi"},{"f":[216,213,202,220,217,207,220,217,207,178,175,167,165,164,159,162,163,159,220,217,207,220,217,207,220,217,207,225,223,213,188,167,168,209,111,144,185,136,157,195,56,100,196,183,179,225,223,213,220,217,207,171,150,150,205,78,120,177,95,124,228,59,111,238,68,119,171,62,97,225,223,213,220,217,207,167,162,163,192,207,214,190,185,195,222,70,115,234,99,141,129,127,130,225,223,213,220,217,207,174,136,145,235,172,191,225,189,204,184,167,183,174,174,177,131,116,124,225,223,213,172,75,106,225,223,213,184,172,168,224,222,212,161,159,152,216,214,205],"n":"Pet Food"}];
+// ICON_SEED-END
+let invItems = [], invEmpty = null;           // invItems: {feat, total, pos, used, got, gotPending, img, px, name}
 const INV_SAME = 5;                           // icon look distance below which two slots are one item
 function iconNames() { try { return JSON.parse(localStorage.getItem(ICON_NAMES_KEY)) || []; } catch (e) { return []; } }
 function nameForFeat(feat) {
   let best = null, bd = INV_SAME;
-  for (const e of iconNames()) { const dd = featDist(e.f, feat); if (dd < bd) { bd = dd; best = e.n; } }
+  for (const e of [...iconNames(), ...ICON_SEED]) { const dd = featDist(e.f, feat); if (dd < bd) { bd = dd; best = e.n; } }
   return best;
 }
 function rememberIconName(it, name) {
@@ -1387,30 +1401,34 @@ function tickInv(fw, fh) {
   if (w <= 0 || h <= 0) return;
   const img = ctx.getImageData(x0, y0, w, h);
   const slots = readInvGrid(img, { x: f.x - x0, y: f.y - y0, w: f.w, h: f.h });
-  if (!slots) { invGeom = null; return; }
+  if (!slots) return;
   const empty = new Set(slots.filter(s => s.empty).map(s => s.c + "," + s.r));
   const seen = new Map();                     // item -> {total, pos[]}
   for (const s of slots) {
     if (s.count == null || !s.feat) continue;
     let it = null, bd = INV_SAME;
     for (const k of invItems) { const dd = featDist(k.feat, s.feat); if (dd < bd) { bd = dd; it = k; } }
-    if (!it) { it = { feat: s.feat, total: null, pos: null, used: 0, name: nameForFeat(s.feat) }; invItems.push(it); }
+    if (!it) { it = { feat: s.feat, total: null, pos: null, used: 0, got: 0, gotPending: 0, name: nameForFeat(s.feat) }; invItems.push(it); }
     if (!it.img) { it.img = slotIcon(img, s); it.px = slotPixels(img, s); }
-    s.item = it;
     const v = seen.get(it) || { total: 0, pos: [] };
     v.total += s.count; v.pos.push(s.c + "," + s.r); seen.set(it, v);
   }
-  invGeom = { x0, y0, slots };
   // Counting starts with the first EXP gain of the session (potions drunk before fighting don't count).
   const counting = paused === null && T.start !== null && (T.gained > 0 || T.levels > 0);
+  const fighting = counting && idleFrom === null;
   // Same view as last time = at least two items still in exactly the same slots.
   let same = 0;
   for (const [it, v] of seen) if (it.pos && it.pos.join() === v.pos.join()) same++;
+  const wasEmpty = (p) => invEmpty && invEmpty.has(p);
   for (const [it, v] of seen) {
-    if (counting && it.total != null && it.pos) {
-      const kept = it.pos.join() === v.pos.join() ||
-        (v.pos.every(p => it.pos.includes(p)) && it.pos.filter(p => !v.pos.includes(p)).every(p => empty.has(p)));
-      if (kept && v.total < it.total) it.used += it.total - v.total;
+    const old = it.pos || [];
+    const kept = (it.pos || same >= 2) &&
+      old.filter(p => !v.pos.includes(p)).every(p => empty.has(p)) &&      // stacks gone: ran out
+      v.pos.filter(p => !old.includes(p)).every(wasEmpty);                 // new stacks: in empty slots
+    const before = it.total || 0;
+    if (kept && (it.total != null || same >= 2)) {
+      if (v.total < before && counting) it.used += before - v.total;
+      if (v.total > before && fighting) it.gotPending += v.total - before;
     }
     it.total = v.total; it.pos = v.pos;
   }
@@ -1421,7 +1439,12 @@ function tickInv(fw, fh) {
       it.total = 0; it.pos = null;
     }
   }
+  invEmpty = empty;
 }
+// Called when the EXP moves (a kill): pickups since the last kill were drops. And when idle starts:
+// rises since the last kill were shop buys.
+function commitGot() { for (const it of invItems) { it.got += it.gotPending; it.gotPending = 0; } }
+function dropGot() { for (const it of invItems) it.gotPending = 0; }
 // A tooltip names its item: the icon it shows (double size) is matched with the inventory's icons.
 // A match takes ~0.1 s, so a name is tried at most every 10 s; a name already given is skipped.
 const tipTried = new Map();
@@ -1434,18 +1457,29 @@ function nameFromTooltip(img, dot, name) {
   const i = matchTooltipIcon(img, dot, cands.map(it => it.px));
   if (i >= 0) rememberIconName(cands[i], name);
 }
+function priceOf(name) {
+  const it = name && window.MF_findItem ? window.MF_findItem(name) : null;
+  return it && it.p || null;
+}
+// The session's potions: [{name, n (used), got, p (each), shop, icon}].
 function usedItems() {
-  return invItems.filter(it => it.used > 0).sort((a, b) => b.used - a.used).map(it => {
-    const p = it.name && window.MF_findItem ? (window.MF_findItem(it.name) || {}).p : null;
-    return { name: it.name || null, n: it.used, p: p || null, icon: it.img };
+  return invItems.filter(it => it.used > 0 || it.got > 0).sort((a, b) => b.used - a.used || b.got - a.got).map(it => {
+    return { name: it.name || null, n: it.used, got: it.got, p: priceOf(it.name), icon: it.img };
   });
 }
-function resetUsed() { for (const it of invItems) it.used = 0; }
-function usedHtml(list) {
+function resetUsed() { for (const it of invItems) { it.used = it.got = it.gotPending = 0; } }
+const potCost = (list) => (list || []).reduce((s, u) => s + (u.n && u.p ? u.p * u.n : 0), 0);
+// "Potions 6.2k" with a summary that opens on hover: what was used (and its cost), what was received.
+function usedHtml(list, label = "") {
   if (!list || !list.length) return "";
-  const cost = list.reduce((s, u) => s + (u.p ? u.p * u.n : 0), 0);
-  return list.map(u => `<span class="used" title="${esc(u.name || "Hover it in the inventory once to name it")}${u.p ? ` · ${fmt(u.p)} each` : ""}">` +
-    `<img src="${u.icon}" alt="">×${u.n}</span>`).join("") + (cost ? ` <span class="dim">≈ ${fmt(cost)}</span>` : "");
+  const usedL = list.filter(u => u.n > 0), gotL = list.filter(u => u.got > 0);
+  const cost = potCost(list), unpriced = usedL.some(u => !u.p);
+  const row = (u, n, money) => `<div class="pr"><img src="${u.icon}" alt=""><span class="pn">${u.name ? esc(u.name) : "<i>unknown: hover it once in the inventory</i>"}</span>` +
+    `<b>×${n.toLocaleString("en-US")}</b>${money ? `<span class="pm">${u.p ? fmt(u.p * n) : "?"}</span>` : ""}</div>`;
+  const pop = `<span class="pop">` +
+    (usedL.length ? `<div class="ph">Used</div>${usedL.map(u => row(u, u.n, true)).join("")}<div class="pt">Spent: <b>${fmt(cost)}</b>${unpriced ? " + items without a price" : ""}</div>` : "<div class='ph'>Nothing used</div>") +
+    (gotL.length ? `<div class="ph">Received (drops)</div>${gotL.map(u => row(u, u.got, false)).join("")}` : "") + `</span>`;
+  return `<span class="pot">${label}<b>${usedL.length ? fmt(cost) + (unpriced ? "+" : "") : "0"}</b> ⓘ${pop}</span>`;
 }
 
 // Pause: nothing is counted and the paused time is left out of the rates (all timestamps move
@@ -1465,6 +1499,7 @@ function shiftTime(d) {
 function goIdle(since) {
   idleFrom = since;
   MS.pending = 0;                             // mesos since the last kill were shop sales etc.
+  dropGot();                                  // so were potions bought
   for (const S of [T, MS]) {
     if (S.start === null) continue;
     while (S.history.length && S.history[S.history.length - 1][0] > since) S.history.pop();
@@ -1590,7 +1625,7 @@ $("start").onclick = async () => {
   video.srcObject = stream; video.muted = true; video.play().catch(() => {});
   track.addEventListener("ended", stop);
   anchor = null; nextLocate = 0; fails = 0; scale = null; search = null; fuzzyGlyphs = false; sessionStart = Date.now();
-  mapVotes = {}; titleVotes = {}; nextMapRead = 0; fillMapList(); resetUsed(); invGeom = null;
+  mapVotes = {}; titleVotes = {}; nextMapRead = 0; fillMapList(); resetUsed(); invEmpty = null;
   T.reset(); MS.reset(); mesoAt = null; nextMesoScan = 0; idleFrom = lastMove = null; setPausedLook();
   ticker = startTicker();
   setPaused(false);
@@ -1688,7 +1723,7 @@ function renderSessions() {
   $("sessEmpty").hidden = list.length > 0; $("sessClear").hidden = !list.length;
   const when = (t) => { const d = new Date(t); return d.toLocaleDateString("en-GB", { day: "numeric", month: "numeric" }) + " " + d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }); };
   const pc = (p) => p == null ? "" : `${(+p).toFixed(1)}%`;
-  $("sess").innerHTML = !list.length ? "" : "<tr><th>When</th><th>Played</th><th>EXP/h</th><th>Mesos/h</th><th>Level</th><th>Map</th><th>Used</th></tr>" +
+  $("sess").innerHTML = !list.length ? "" : "<tr><th>When</th><th>Played</th><th>EXP/h</th><th>Mesos/h</th><th>Level</th><th>Map</th><th>Potions</th></tr>" +
     list.slice(0, 6).map((s, i) => `<tr><td>${when(s.at)}</td><td>${dur(s.mins)}</td><td class="x">${perH(s.exp, s.mins)}</td>` +
       `<td class="m">${perH(s.mesos, s.mins)}</td><td class="l">${s.lv0 === s.lv1 ? `${s.lv0}: ${pc(s.p0)} → ${pc(s.p1)}`
         : `${s.lv0} (${pc(s.p0)}) → ${s.lv1} (${pc(s.p1)})`}</td>` +
@@ -1709,8 +1744,8 @@ $("sess").onclick = (e) => {
 function showSessionNow(now) {                // the running session, averaged over all of it
   const s = sessionSummary(now);
   $("sessNow").hidden = !stream;
-  const used = usedHtml(usedItems());
-  $("sessLine").innerHTML = "This session: " + (s ? sessLine(s) : "starting…") + (used ? `<br>Used: ${used}` : "");
+  const used = usedHtml(usedItems(), "Potions spent: ");
+  $("sessLine").innerHTML = "This session: " + (s ? sessLine(s) : "starting…") + (used ? ` · ${used}` : "");
 }
 $("sessClear").onclick = () => { if (confirm("Delete the saved sessions?")) { localStorage.removeItem(SESS_KEY); renderSessions(); } };
 window.addEventListener("pagehide", saveSession);   // closing the tab also saves the session
