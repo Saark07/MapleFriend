@@ -564,6 +564,20 @@ function slotEmpty(img, sx, sy) {
   }
   return n >= 190;   // of 196
 }
+// Timed (event) items carry a small clock at the slot's top-left: a dark ring around a light face.
+// Matched by brightness only ("o" dark, "#" light, "." ignored), which survives the video's colour blur.
+const CLOCK = ["...ooooo...", "..o#....o..", ".o#.###..o.", "o#.##.##..o", "o.###.###.o", "o.#...###.o",
+               "o.#######.o", "o..######.o", ".o..####.o.", "..o.....o..", "...ooooo..."];
+function slotTimed(img, sx, sy) {
+  const { width: W, data: d } = img;
+  let ok = 0, n = 0;
+  for (let r = 0; r < CLOCK.length; r++) for (let c = 0; c < CLOCK[r].length; c++) {
+    const t = CLOCK[r][c]; if (t === ".") continue;
+    const j = ((sy + r) * W + sx + c) * 4, L = 0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2];
+    n++; if (t === "o" ? L < 90 : L > 170) ok++;
+  }
+  return ok >= 0.9 * n;
+}
 // Read the grid of an inventory whose mesos field is f (coordinates in img). Returns null unless
 // the Use tab is the selected one. Slots: {c, r, x, y, count, feat, empty}; c counts from the left.
 function readInvGrid(img, f) {
@@ -590,7 +604,8 @@ function readInvGrid(img, f) {
       const y = f.y - 48 - INV_DY * (INV_ROWS - 1 - r);
       if (y < 0) continue;
       const empty = slotEmpty(img, x, y);
-      slots.push({ c: c - cols.length, r, x, y, empty, count: empty ? null : readSlotCount(img, x, y), feat: empty ? null : slotFeat(img, x, y) });
+      slots.push({ c: c - cols.length, r, x, y, empty, timed: !empty && slotTimed(img, x, y),
+                   count: empty ? null : readSlotCount(img, x, y), feat: empty ? null : slotFeat(img, x, y) });
     }
   });
   return slots;
@@ -1408,7 +1423,7 @@ function tickInv(fw, fh) {
   const empty = new Set(slots.filter(s => s.empty).map(s => s.c + "," + s.r));
   const seen = new Map();                     // item -> {total, pos[]}
   for (const s of slots) {
-    if (s.count == null || !s.feat) continue;
+    if (s.count == null || !s.feat || s.timed) continue;   // event items (clock) cost nothing: not tracked
     let it = null, bd = INV_SAME;
     for (const k of invItems) { const dd = featDist(k.feat, s.feat); if (dd < bd) { bd = dd; it = k; } }
     if (!it) { it = { feat: s.feat, total: null, pos: null, used: 0, got: 0, gotPending: 0, name: nameForFeat(s.feat) }; invItems.push(it); }
@@ -1429,15 +1444,26 @@ function tickInv(fw, fh) {
       old.filter(p => !v.pos.includes(p)).every(p => empty.has(p)) &&      // stacks gone: ran out
       v.pos.filter(p => !old.includes(p)).every(wasEmpty);                 // new stacks: in empty slots
     const before = it.total || 0;
-    if (kept && (it.total != null || same >= 2)) {
-      if (v.total < before && counting) it.used += before - v.total;
-      if (v.total > before && fighting) it.gotPending += v.total - before;
+    // A change is held for one read: if the next read goes straight back (a misread, the cursor over
+    // the number), neither change counts. Otherwise it counts then.
+    const p = it.pend;
+    if (p) {
+      // (while idle, a return to the same count is a shop buy after drinking, not a misread)
+      if (v.total === p.from && idleFrom === null) { it.pend = null; it.total = v.total; it.pos = v.pos; continue; }   // a blip
+      if (p.used) it.used += p.used;
+      if (p.got) it.gotPending += p.got;
+      it.pend = null;
+    }
+    if (kept && (it.total != null || same >= 2) && v.total !== before) {
+      const used = v.total < before && counting ? before - v.total : 0, got = v.total > before && fighting ? v.total - before : 0;
+      if (used || got) it.pend = { from: before, used, got };   // (a shop buy while idle counts as nothing)
     }
     it.total = v.total; it.pos = v.pos;
   }
   for (const it of invItems) {                // all stacks gone: used up (if their slots are empty now)
     if (seen.has(it) || !it.pos || same < 2) continue;
     if (it.pos.every(p => empty.has(p))) {
+      if (it.pend) { it.used += it.pend.used; it.gotPending += it.pend.got; it.pend = null; }
       if (counting && it.total) it.used += it.total;
       it.total = 0; it.pos = null;
     }
@@ -1447,7 +1473,7 @@ function tickInv(fw, fh) {
 // Called when the EXP moves (a kill): pickups since the last kill were drops. And when idle starts:
 // rises since the last kill were shop buys.
 function commitGot() { for (const it of invItems) { it.got += it.gotPending; it.gotPending = 0; } }
-function dropGot() { for (const it of invItems) it.gotPending = 0; }
+function dropGot() { for (const it of invItems) { it.gotPending = 0; if (it.pend) it.pend.got = 0; } }
 // A tooltip names its item: the icon it shows (double size) is matched with the inventory's icons.
 // A match takes ~0.1 s, so a name is tried at most every 10 s; a name already given is skipped.
 const tipTried = new Map();
@@ -1466,11 +1492,12 @@ function priceOf(name) {
 }
 // The session's potions: [{name, n (used), got, p (each), shop, icon}].
 function usedItems() {
-  return invItems.filter(it => it.used > 0 || it.got > 0).sort((a, b) => b.used - a.used || b.got - a.got).map(it => {
-    return { name: it.name || null, n: it.used, got: it.got, p: priceOf(it.name), icon: it.img };
+  const usedOf = (it) => it.used + (it.pend ? it.pend.used : 0);   // the last drop still on hold counts too
+  return invItems.filter(it => usedOf(it) > 0 || it.got > 0).sort((a, b) => usedOf(b) - usedOf(a) || b.got - a.got).map(it => {
+    return { name: it.name || null, n: usedOf(it), got: it.got, p: priceOf(it.name), icon: it.img };
   });
 }
-function resetUsed() { for (const it of invItems) { it.used = it.got = it.gotPending = 0; } }
+function resetUsed() { for (const it of invItems) { it.used = it.got = it.gotPending = 0; it.pend = null; } }
 const potCost = (list) => (list || []).reduce((s, u) => s + (u.n && u.p ? u.p * u.n : 0), 0);
 // "Potions 6.2k" with a summary that opens on hover: what was used (and its cost), what was received.
 function usedHtml(list, label = "") {
