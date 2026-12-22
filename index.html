@@ -584,6 +584,46 @@ function readInvGrid(img, f) {
   return slots;
 }
 
+// The raw 32 x 32 pixels of a slot (to compare with a tooltip's icon later).
+function slotPixels(img, s) {
+  const out = new Uint8ClampedArray(32 * 32 * 4);
+  for (let y = 0; y < 32; y++) out.set(img.data.subarray(((s.y + y) * img.width + s.x) * 4, ((s.y + y) * img.width + s.x + 32) * 4), y * 128);
+  return out;
+}
+// An item tooltip shows the item's icon at double size in a light box that starts 17 px below
+// the title's dot. Which inventory item is it? Each candidate's icon pixels (what isn't slot
+// background, leaving out the count and clock corners) are compared with the box, sampled every
+// 2 px, at small shifts. Returns the index of the clear best match, or -1.
+function matchTooltipIcon(img, dot, cands) {
+  const { width: W, height: H, data: d } = img;
+  const bx = dot.x0, by = dot.y0 + 17;
+  let best = -1, bs = 0, second = 0;
+  cands.forEach((px, i) => {
+    const mask = [];
+    for (let y = 0; y < 32; y++) for (let x = 0; x < 32; x++) {
+      if ((y >= 19 && x < 24) || (y < 12 && x < 12)) continue;
+      const j = (y * 32 + x) * 4;
+      if (Math.abs(px[j] - 225) + Math.abs(px[j + 1] - 223) + Math.abs(px[j + 2] - 213) > 40) mask.push(x, y, j);
+    }
+    if (mask.length < 3 * 40) return;          // too few icon pixels to tell
+    let top = 0;
+    for (let py = 0; py < 2; py++) for (let pxp = 0; pxp < 2; pxp++)
+      for (let oy = -6; oy <= 6; oy++) for (let ox = -6; ox <= 6; ox++) {
+        let ok = 0, n = 0;
+        for (let k = 0; k < mask.length; k += 3) {
+          const X = bx + pxp + 2 * (mask[k] + ox), Y = by + py + 2 * (mask[k + 1] + oy);
+          if (X < 0 || Y < 0 || X >= W || Y >= H) continue;
+          const j = (Y * W + X) * 4, q = mask[k + 2];
+          n++;
+          if (Math.abs(d[j] - px[q]) + Math.abs(d[j + 1] - px[q + 1]) + Math.abs(d[j + 2] - px[q + 2]) < 60) ok++;
+        }
+        if (n && ok / n > top) top = ok / n;
+      }
+    if (top > bs) { second = bs; bs = top; best = i; } else if (top > second) second = top;
+  });
+  return bs >= 0.7 && bs - second >= 0.1 ? best : -1;
+}
+
 // ---------------------------------------------------------------- hover: tooltip titles
 // An item tooltip starts with a light-blue "•" (85,204,255; a 5x5 diamond), then the name in a
 // white bold font. The text starts 5 px right of the dot; its baseline is 3 px below the dot.
@@ -1265,7 +1305,7 @@ function scanTooltip(fw, fh, now) {
     const name = matchName(read, names);
     $("tipDebug").textContent = `Last tooltip read: "${read.text}"` + (name ? ` → ${name}` : " → no single item matches");
     if (!name) continue;
-    nameSlotFromTooltip(dot, name);
+    nameFromTooltip(img, dot, name);
     hoverAt = now;
     if (name !== hoverName) {
       hoverName = name;
@@ -1355,7 +1395,7 @@ function tickInv(fw, fh) {
     let it = null, bd = INV_SAME;
     for (const k of invItems) { const dd = featDist(k.feat, s.feat); if (dd < bd) { bd = dd; it = k; } }
     if (!it) { it = { feat: s.feat, total: null, pos: null, used: 0, name: nameForFeat(s.feat) }; invItems.push(it); }
-    if (!it.img) it.img = slotIcon(img, s);
+    if (!it.img) { it.img = slotIcon(img, s); it.px = slotPixels(img, s); }
     s.item = it;
     const v = seen.get(it) || { total: 0, pos: [] };
     v.total += s.count; v.pos.push(s.c + "," + s.r); seen.set(it, v);
@@ -1382,19 +1422,17 @@ function tickInv(fw, fh) {
     }
   }
 }
-// A tooltip read while the inventory is open names the item under the cursor: the tooltip opens
-// down-right of the cursor, so it's the nearest slot up-left of the tooltip's dot.
-function nameSlotFromTooltip(dot, name) {
-  if (!invGeom) return;
-  let best = null, bd = 49;
-  for (const s of invGeom.slots) {
-    if (!s.item) continue;
-    const sx = invGeom.x0 + s.x, sy = invGeom.y0 + s.y;
-    const dx = dot.x0 - sx, dy = dot.y0 - sy;
-    if (dx < 0 || dy < 0 || dx > 48 || dy > 48) continue;
-    if (Math.max(dx, dy) < bd) { bd = Math.max(dx, dy); best = s.item; }
-  }
-  if (best && best.name !== name) rememberIconName(best, name);
+// A tooltip names its item: the icon it shows (double size) is matched with the inventory's icons.
+// A match takes ~0.1 s, so a name is tried at most every 10 s; a name already given is skipped.
+const tipTried = new Map();
+function nameFromTooltip(img, dot, name) {
+  const now = Date.now();
+  if (now - (tipTried.get(name) || 0) < 10000 || invItems.some(it => it.name === name)) return;
+  const cands = invItems.filter(it => it.px);
+  if (!cands.length) return;
+  tipTried.set(name, now);
+  const i = matchTooltipIcon(img, dot, cands.map(it => it.px));
+  if (i >= 0) rememberIconName(cands[i], name);
 }
 function usedItems() {
   return invItems.filter(it => it.used > 0).sort((a, b) => b.used - a.used).map(it => {
