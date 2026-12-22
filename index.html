@@ -1616,7 +1616,7 @@ function showItem(it) {
   if (it.lo != null && it.hi != null) more.push(`usually ${mesos(Math.round(it.lo))}–${mesos(Math.round(it.hi))}`);
   if (it.low != null) more.push(`cheapest listed now ${mesos(it.low)}` + (it.asks ? ` (${it.asks.toLocaleString("en-US")} listings)` : ""));
   if (it.s) more.push(`${it.s.toLocaleString("en-US")} sold`);
-  more.push(`last sale ${ago(it.t)}`);
+  if (it.t) more.push(`last sale ${ago(it.t)}`);
   $("iMore").textContent = more.join(" · ");
   if (window.MF_onItem) window.MF_onItem(it);
 }
