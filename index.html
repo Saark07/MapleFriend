@@ -201,6 +201,7 @@ ol{color:var(--mute);padding-left:20px}
   <div id="mStatus" hidden></div>
 </div></div>
 
+<script src="icons.js"></script>
 <script>
 {
 // ---------------------------------------------------------------- game data
@@ -616,6 +617,37 @@ function slotPixels(img, s) {
   const out = new Uint8ClampedArray(32 * 32 * 4);
   for (let y = 0; y < 32; y++) out.set(img.data.subarray(((s.y + y) * img.width + s.x) * 4, ((s.y + y) * img.width + s.x + 32) * 4), y * 128);
   return out;
+}
+// Which game item is in a slot: its 32 x 32 pixels against the game's own icons (icons.js: drawn
+// with transparency, so only the icon's own pixels are compared), at every placement in the slot.
+// The count's corner (bottom-left) and the clock's corner (top-left) are left out. icons: [{w, h,
+// data}] (RGBA). Returns the index of the clear best match, or -1.
+function matchSlotIcon(px, icons) {
+  let best = -1, bs = 0, second = 0;
+  icons.forEach((ic, i) => {
+    let top = 0;
+    for (let oy = -3; oy <= 32 - ic.h + 3; oy++) for (let ox = -3; ox <= 32 - ic.w + 3; ox++) {
+      let ok = 0, n = 0;
+      for (let y = 0; y < ic.h; y++) {
+        const sy = y + oy; if (sy < 0 || sy >= 32) continue;
+        for (let x = 0; x < ic.w; x++) {
+          const sx = x + ox; if (sx < 0 || sx >= 32 || (sy >= 19 && sx < 24) || (sy < 12 && sx < 12)) continue;
+          const j = (y * ic.w + x) * 4; if (ic.data[j + 3] < 200) continue;
+          const q = (sy * 32 + sx) * 4; n++;
+          // Brightness must be close; colour only roughly (the shared video blurs colour more than brightness).
+          const dr = ic.data[j] - px[q], dg = ic.data[j + 1] - px[q + 1], db = ic.data[j + 2] - px[q + 2];
+          if (Math.abs(0.299 * dr + 0.587 * dg + 0.114 * db) < 32 && Math.abs(dr) + Math.abs(dg) + Math.abs(db) < 160) ok++;
+        }
+      }
+      if (n >= 60 && ok / n > top) top = ok / n;
+    }
+    ic.score = top;
+    if (top > bs) { bs = top; best = i; }
+  });
+  if (best < 0) return -1;
+  // Runner-up among other names (some items share one picture under several ids).
+  for (const ic of icons) if (ic.n !== icons[best].n && ic.score > second) second = ic.score;
+  return bs >= 0.8 && bs - second >= 0.08 ? best : -1;
 }
 // An item tooltip shows the item's icon at double size in a light box that starts 17 px below
 // the title's dot. Which inventory item is it? Each candidate's icon pixels (what isn't slot
@@ -1428,6 +1460,7 @@ function tickInv(fw, fh) {
     for (const k of invItems) { const dd = featDist(k.feat, s.feat); if (dd < bd) { bd = dd; it = k; } }
     if (!it) { it = { feat: s.feat, total: null, pos: null, used: 0, got: 0, gotPending: 0, name: nameForFeat(s.feat) }; invItems.push(it); }
     if (!it.img) { it.img = slotIcon(img, s); it.px = slotPixels(img, s); }
+    identify(it);
     const v = seen.get(it) || { total: 0, pos: [] };
     v.total += s.count; v.pos.push(s.c + "," + s.r); seen.set(it, v);
   }
@@ -1470,6 +1503,32 @@ function tickInv(fw, fh) {
   }
   invEmpty = empty;
 }
+// The game's own icons (icons.js, next to this page): decoded once, for matching and for the summary.
+let officialIcons = [];
+(function loadIcons() {
+  const list = window.MF_ICONS || [];
+  let left = list.length;
+  const out = new Array(list.length);
+  list.forEach((e, i) => {
+    const im = new Image();
+    im.onload = () => {
+      const c = document.createElement("canvas"); c.width = im.width; c.height = im.height;
+      const g = c.getContext("2d"); g.drawImage(im, 0, 0);
+      out[i] = { n: e.n, src: e.src, w: im.width, h: im.height, data: g.getImageData(0, 0, im.width, im.height).data };
+      if (--left === 0) officialIcons = out.filter(Boolean);
+    };
+    im.onerror = () => { if (--left === 0) officialIcons = out.filter(Boolean); };
+    im.src = e.src;
+  });
+})();
+// Name and clean picture of an item: matched once against the game's icons (when they're loaded).
+function identify(it) {
+  if (it.idDone || !officialIcons.length || !it.px) return;
+  it.idDone = true;
+  const i = matchSlotIcon(it.px, officialIcons);
+  if (i >= 0) { it.name = it.name || officialIcons[i].n; it.official = officialIcons[i].src; return; }
+  if (it.name) { const k = officialIcons.find(o => o.n === it.name); if (k) it.official = k.src; }
+}
 // Called when the EXP moves (a kill): pickups since the last kill were drops. And when idle starts:
 // rises since the last kill were shop buys.
 function commitGot() { for (const it of invItems) { it.got += it.gotPending; it.gotPending = 0; } }
@@ -1484,7 +1543,10 @@ function nameFromTooltip(img, dot, name) {
   if (!cands.length) return;
   tipTried.set(name, now);
   const i = matchTooltipIcon(img, dot, cands.map(it => it.px));
-  if (i >= 0) rememberIconName(cands[i], name);
+  if (i >= 0) {
+    rememberIconName(cands[i], name);
+    const k = officialIcons.find(o => o.n === name); if (k) cands[i].official = k.src;
+  }
 }
 function priceOf(name) {
   const it = name && window.MF_findItem ? window.MF_findItem(name) : null;
@@ -1494,17 +1556,20 @@ function priceOf(name) {
 function usedItems() {
   const usedOf = (it) => it.used + (it.pend ? it.pend.used : 0);   // the last drop still on hold counts too
   return invItems.filter(it => usedOf(it) > 0 || it.got > 0).sort((a, b) => usedOf(b) - usedOf(a) || b.got - a.got).map(it => {
-    return { name: it.name || null, n: usedOf(it), got: it.got, p: priceOf(it.name), icon: it.img };
+    return { name: it.name || null, n: usedOf(it), got: it.got, p: priceOf(it.name), icon: it.official || it.img };
   });
 }
 function resetUsed() { for (const it of invItems) { it.used = it.got = it.gotPending = 0; it.pend = null; } }
 const potCost = (list) => (list || []).reduce((s, u) => s + (u.n && u.p ? u.p * u.n : 0), 0);
 // "Potions 6.2k" with a summary that opens on hover: what was used (and its cost), what was received.
 function usedHtml(list, label = "") {
-  if (!list || !list.length) return "";
+  // Items without a name are event items (clock) saved by older versions, or unrecognised: not shown.
+  list = (list || []).filter(u => u.name);
+  if (!list.length) return "";
   const usedL = list.filter(u => u.n > 0), gotL = list.filter(u => u.got > 0);
   const cost = potCost(list), unpriced = usedL.some(u => !u.p);
-  const row = (u, n, money) => `<div class="pr"><img src="${u.icon}" alt=""><span class="pn">${u.name ? esc(u.name) : "<i>unknown: hover it once in the inventory</i>"}</span>` +
+  const iconOf = (u) => ((window.MF_ICONS || []).find(o => o.n === u.name) || {}).src || u.icon;   // the game's own picture
+  const row = (u, n, money) => `<div class="pr"><img src="${iconOf(u)}" alt=""><span class="pn">${u.name ? esc(u.name) : "<i>unknown: hover it once in the inventory</i>"}</span>` +
     `<b>×${n.toLocaleString("en-US")}</b>${money ? `<span class="pm">${u.p ? fmt(u.p * n) : "?"}</span>` : ""}</div>`;
   const pop = `<span class="pop">` +
     (usedL.length ? `<div class="ph">Used</div>${usedL.map(u => row(u, u.n, true)).join("")}<div class="pt">Spent: <b>${fmt(cost)}</b>${unpriced ? " + items without a price" : ""}</div>` : "<div class='ph'>Nothing used</div>") +
