@@ -35,7 +35,10 @@ button:disabled{opacity:.4;cursor:default}
 .sess-head .grow{flex:1;color:var(--mute);font-size:12px} .sess-head .grow b{color:var(--ink)}
 .lnk{all:unset;cursor:pointer;color:inherit} .lnk:hover{text-decoration:underline dotted} .lnk:focus-visible{outline:2px solid var(--mint)}
 #lvls tr.on td{background:rgba(149,131,255,.16)}
-#sessClear,#lvlAll{min-height:24px;padding:0 10px;font-size:12px;font-weight:500}
+#lvls td.x{color:var(--sky)} #lvls td.best{font-weight:700;text-decoration:underline;text-underline-offset:3px}
+#lvls tr.few td{opacity:.55}
+.pos{color:var(--green);font-weight:600} .neg{color:var(--red);font-weight:600}
+#sessClear,#lvlAll,#bkSave,#bkLoad{min-height:24px;padding:0 10px;font-size:12px;font-weight:500}
 .sess-now{margin-top:8px;padding:8px 11px;border-radius:12px;font-size:13px;background:rgba(108,199,255,.1);border:1px solid rgba(108,199,255,.22);color:#cfe9ff}
 .sess-now b{color:#fff}
 #sess,#lvls{width:100%;border-collapse:collapse;margin-top:6px;font-size:12px}
@@ -172,7 +175,7 @@ ol{color:var(--mute);padding-left:20px}
     </section>
 
     <section class="card" id="sessCard">
-      <div class="sess-head"><span class="lbl">Sessions</span><div class="row chips" id="sessRange"></div><span class="grow" id="sessSum"></span><button id="sessClear" hidden>Clear</button></div>
+      <div class="sess-head"><span class="lbl">Sessions</span><div class="row chips" id="sessRange"></div><span class="grow" id="sessSum"></span><button id="bkSave" title="Save all sessions, and the map and item names this page learned, to a file">Backup</button><button id="bkLoad" title="Add the sessions of a backup file to the ones here">Restore</button><input type="file" id="bkFile" accept=".json,application/json" hidden><button id="sessClear" hidden>Clear</button></div>
       <div id="sessNow" class="sess-now" hidden><div id="sessLine"></div>
         <div class="sess-ctl"><input id="mapIn" list="mapList" autocomplete="off" placeholder="Map (type it, or open the minimap)"><datalist id="mapList"></datalist>
           <label>Party <select id="partyIn"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option></select></label></div></div>
@@ -181,7 +184,7 @@ ol{color:var(--mute);padding-left:20px}
     </section>
 
     <section class="card" id="lvlCard" hidden>
-      <div class="sess-head"><span class="lbl">Levels</span><span class="grow" title="&quot;Whole level&quot; is an estimate for a level that was only partly tracked.">Fighting time, from all saved sessions. Click a level to see its sessions.</span><button id="lvlAll" hidden></button></div>
+      <div class="sess-head"><div class="row chips" id="sumTab"></div><span class="grow" id="sumHint"></span><button id="lvlAll" hidden></button></div>
       <div class="scroll"><table id="lvls"></table></div>
     </section>
   </div>
@@ -1832,12 +1835,19 @@ function saveSession() {
   if (!s || T.saved || s.mins < 2) return;  // too short to say anything
   T.saved = true;
   const list = loadSessions(); list.unshift(s);
-  const known = new Set((window.MF_ICONS || []).map(o => o.n));
-  list.forEach((x, i) => { for (const u of x.used || []) if (i >= 30 || known.has(u.name)) delete u.icon; });
-  try { localStorage.setItem(SESS_KEY, JSON.stringify(list.slice(0, 200))); }
-  catch (e) { try { localStorage.setItem(SESS_KEY, JSON.stringify(list.slice(0, 30))); } catch (e2) { /* storage blocked */ } }
+  if (!storeSessions(list)) storeSessions(list.slice(0, 30));
   renderSessions();
 }
+function storeSessions(list) {                // without the pictures the page already has; false if it doesn't fit
+  const known = new Set((window.MF_ICONS || []).map(o => o.n));
+  list.forEach((x, i) => { for (const u of x.used || []) if (i >= 30 || known.has(u.name)) delete u.icon; });
+  try { localStorage.setItem(SESS_KEY, JSON.stringify(list.slice(0, 200))); return true; } catch (e) { return false; }
+}
+// Potion cost of a session (null if its potions weren't read), and its net: mesos picked up minus
+// potions used (null unless both were read). Potions picked up and shop sales aren't in it.
+const costOf = (s) => s.used && (s.inv || s.used.length) ? potCost(s.used) : null;
+const netOf = (s) => s.mesos == null || costOf(s) == null ? null : s.mesos - costOf(s);
+const netHtml = (n) => n == null ? "—" : `<span class="${n < 0 ? "neg" : "pos"}">${n < 0 ? "−" : "+"}${fmt(Math.abs(Math.round(n)))}</span>`;
 const perH = (v, mins) => v == null || mins <= 0 ? "—" : fmt(v / (mins / 60));
 function sessLine(s) {
   return `${dur(s.mins)} · <b>${perH(s.exp, s.mins)}</b> EXP/h` + (s.mesos != null ? ` · <b>${perH(s.mesos, s.mins)}</b> mesos/h` : "") +
@@ -1846,37 +1856,41 @@ function sessLine(s) {
 // The table shows the latest sessions (5 on every visit; by count and not by date, so it isn't empty
 // after a break), or all sessions of one level when it is clicked in the levels summary.
 const RANGES = [["Last 5", 5], ["10", 10], ["20", 20], ["All", Infinity]];
-let showLast = 5, pickLevel = null;
+let showLast = 5, pick = null;                // pick: {lv} or {map, party}
+const picked = (s) => pick.map ? s.map === pick.map && (s.party || 1) === pick.party
+  : levelParts(s).some(q => q.lv === pick.lv && q.mins > 0);
+const pickName = () => pick.map ? esc(pick.map) + (pick.party > 1 ? ` 👥${pick.party}` : "") : `Level ${pick.lv} → ${pick.lv + 1}`;
 $("sessRange").onclick = (e) => {
   const b = e.target.closest("button"); if (!b) return;
-  pickLevel = null; if (b.dataset.d) showLast = +b.dataset.d;
+  pick = null; if (b.dataset.d) showLast = +b.dataset.d;
   renderSessions();
 };
 function renderSessions() {
   const list = loadSessions();
-  const shown = list.map((s, i) => [s, i]).filter(([s, i]) => pickLevel !== null
-    ? levelParts(s).some(q => q.lv === pickLevel && q.mins > 0) : i < showLast);
+  const shown = list.map((s, i) => [s, i]).filter(([s, i]) => pick ? picked(s) : i < showLast);
   $("sessRange").hidden = !list.length;
-  $("sessRange").innerHTML = RANGES.map(([n, d]) => `<button data-d="${d}" aria-pressed="${pickLevel === null && d === showLast}">${n}</button>`).join("") +
-    (pickLevel !== null ? `<button aria-pressed="true" title="Back to the latest sessions">Level ${pickLevel} → ${pickLevel + 1} ✕</button>` : "");
+  $("sessRange").innerHTML = RANGES.map(([n, d]) => `<button data-d="${d}" aria-pressed="${!pick && d === showLast}">${n}</button>`).join("") +
+    (pick ? `<button aria-pressed="true" title="Back to the latest sessions">${pickName()} ✕</button>` : "");
   const add = (f) => shown.reduce((n, [s]) => n + (f(s) || 0), 0), mins = add(s => s.mins);
-  $("sessSum").innerHTML = !shown.length ? "" : `${shown.length} session${shown.length > 1 ? "s" : ""} · <b>${dur(mins)}</b> · <b>${perH(add(s => s.exp), mins)}</b> EXP/h · potions <b>${fmt(Math.round(add(s => potCost(s.used))))}</b>`;
+  $("sessSum").innerHTML = !shown.length ? "" : `${shown.length} session${shown.length > 1 ? "s" : ""} · <b>${dur(mins)}</b> · <b>${perH(add(s => s.exp), mins)}</b> EXP/h · potions <b>${fmt(Math.round(add(costOf)))}</b>` +
+    (shown.some(([s]) => netOf(s) != null) ? ` · net ${netHtml(add(netOf))}` : "");
+  $("bkSave").hidden = !list.length;
   // Sessions on maps that weren't known then: name them now if the letters are known by now.
   let named = false;
   for (const s of list) if (!s.map && s.title) { const n = mapNameOf(s.title); if (n) { s.map = n; delete s.title; named = true; } }
   if (named) try { localStorage.setItem(SESS_KEY, JSON.stringify(list)); } catch (e) {}
   $("sessEmpty").hidden = shown.length > 0;
   $("sessEmpty").textContent = !list.length ? "Each session is summed up here when you press Stop (kept in this browser only)."
-    : "Only the running session is on this level so far; it is added here when you press Stop.";
+    : "No saved session here yet; the running one is added when you press Stop.";
   $("sessClear").hidden = !list.length;
   const when = (t) => { const d = new Date(t); return d.toLocaleDateString("en-GB", { day: "numeric", month: "numeric" }) + " " + d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }); };
   const pc = (p) => p == null ? "" : `${(+p).toFixed(1)}%`;
-  $("sess").innerHTML = !shown.length ? "" : "<tr><th>When</th><th>Played</th><th>EXP/h</th><th>Mesos/h</th><th>Level</th><th>Map</th><th>Potions</th><th></th></tr>" +
+  $("sess").innerHTML = !shown.length ? "" : "<tr><th>When</th><th>Played</th><th>EXP/h</th><th>Mesos/h</th><th>Level</th><th>Map</th><th>Potions</th><th title=\"Mesos picked up minus potions used\">Net</th><th></th></tr>" +
     shown.map(([s, i]) => `<tr><td>${when(s.at)}</td><td>${dur(s.mins)}</td><td class="x">${perH(s.exp, s.mins)}</td>` +
       `<td class="m">${perH(s.mesos, s.mins)}</td><td class="l">${s.lv0 === s.lv1 ? `${s.lv0}: ${pc(s.p0)} → ${pc(s.p1)}`
         : `${s.lv0} (${pc(s.p0)}) → ${s.lv1} (${pc(s.p1)})`}</td>` +
       `<td class="mp" data-i="${i}" title="${s.map ? esc(s.map) + " · " : ""}Click to change the map or party">${s.party > 1 ? `<span class=pty>👥${s.party}</span> ` : ""}` +
-      `${s.map ? esc(s.map) : "<span class=dim>+ map</span>"}</td><td class="us">${s.used ? usedHtml(s.used) || "—" : ""}</td>` +
+      `${s.map ? esc(s.map) : "<span class=dim>+ map</span>"}</td><td class="us">${s.used ? usedHtml(s.used) || "—" : ""}</td><td>${netHtml(netOf(s))}</td>` +
       `<td><button class="del" data-del="${i}" title="Delete this session" aria-label="Delete this session">✕</button></td></tr>`).join("");
   renderLevels(null);
 }
@@ -1904,7 +1918,7 @@ $("sess").onclick = (e) => {
 // Level-ups are marked as they happen; older sessions without marks are divided by EXP.
 // cost is null when the session's potions weren't read.
 function levelParts(s) {
-  const cost = s.used && (s.inv || s.used.length) ? potCost(s.used) : null;
+  const cost = costOf(s);
   const all = { mins: s.mins, exp: s.exp, cost, mesos: s.mesos };
   if (!EXP_TABLE[s.lv0]) return [];
   if (s.marks) {
@@ -1924,35 +1938,73 @@ function levelParts(s) {
   const part = (v, g) => v == null ? null : v * g.exp / sum;
   return segs.map(g => ({ lv: g.lv, exp: g.exp, mins: part(s.mins, g), cost: part(cost, g), mesos: part(s.mesos, g) }));
 }
-let allLevels = false, lastLive = null;
+let allLevels = false, lastLive = null, sumTab = "levels";
 $("lvlAll").onclick = () => { allLevels = !allLevels; renderLevels(lastLive); };
 $("lvls").onclick = (e) => {
-  const b = e.target.closest("button[data-l]"); if (!b) return;
-  pickLevel = pickLevel === +b.dataset.l ? null : +b.dataset.l;
+  const b = e.target.closest("button[data-l],button[data-m]"); if (!b) return;
+  const p = b.dataset.l ? { lv: +b.dataset.l } : { map: b.dataset.m, party: +b.dataset.p };
+  pick = pick && JSON.stringify(pick) === JSON.stringify(p) ? null : p;
   const live = lastLive; renderSessions(); renderLevels(live);
 };
+$("sumTab").onclick = (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  sumTab = b.dataset.t; allLevels = false; renderLevels(lastLive);
+};
+// Maps: every map + party size, per hour of fighting, best EXP/h first (under 15 min: last, dimmed,
+// as that says little). Mesos, potions and net each use only the sessions that read them.
+function renderMaps(all) {
+  const by = new Map();
+  for (const s of all) {
+    if (!s.map) continue;
+    const party = s.party || 1, k = party + "|" + s.map, c = costOf(s), n = netOf(s);
+    const v = by.get(k) || { map: s.map, party, mins: 0, exp: 0, mesos: 0, mM: 0, cost: 0, cM: 0, net: 0, nM: 0 };
+    v.mins += s.mins; v.exp += s.exp;
+    if (s.mesos != null) { v.mesos += s.mesos; v.mM += s.mins; }
+    if (c != null) { v.cost += c; v.cM += s.mins; }
+    if (n != null) { v.net += n; v.nM += s.mins; }
+    by.set(k, v);
+  }
+  const few = (v) => v.mins < 15, rows = [...by.values()].sort((a, b) => few(a) - few(b) || b.exp / b.mins - a.exp / a.mins);
+  const top = (f) => Math.max(...rows.filter(v => !few(v)).map(f)), nph = (v) => v.nM ? v.net / v.nM : -Infinity;
+  const bx = top(v => v.exp / v.mins), bn = top(nph), many = rows.length > 1;
+  $("sumHint").textContent = rows.length ? "Per hour of fighting, by map and party size. Click a map to see its sessions." : "No session has a map yet. Click + map in a session to name it.";
+  $("lvlAll").hidden = rows.length <= 5; $("lvlAll").textContent = allLevels ? "Best 5" : `All ${rows.length} maps`;
+  $("lvls").innerHTML = !rows.length ? "" : "<tr><th>Map</th><th>Party</th><th>Time</th><th>EXP/h</th><th>Mesos/h</th><th>Potions/h</th><th title=\"Mesos picked up minus potions used\">Net/h</th></tr>" +
+    rows.slice(0, allLevels ? rows.length : 5).map(v => `<tr class="${few(v) ? "few" : ""}${pick && pick.map === v.map && pick.party === v.party ? " on" : ""}">` +
+      `<td><button class="lnk" data-m="${esc(v.map)}" data-p="${v.party}" title="Show the sessions on this map">${esc(v.map)}</button></td><td>${v.party}</td><td>${dur(v.mins)}</td>` +
+      `<td class="x${many && !few(v) && v.exp / v.mins === bx ? " best" : ""}">${perH(v.exp, v.mins)}</td><td class="m">${perH(v.mM ? v.mesos : null, v.mM)}</td>` +
+      `<td>${perH(v.cM ? v.cost : null, v.cM)}</td><td class="${many && !few(v) && v.nM && nph(v) === bn ? "best" : ""}">${v.nM ? netHtml(v.net / v.nM * 60) : "—"}</td></tr>`).join("");
+}
 function renderLevels(live) {                 // live: the running session, not saved yet
   lastLive = live;
+  $("sumTab").innerHTML = [["levels", "Levels"], ["maps", "Maps"]].map(([k, n]) => `<button data-t="${k}" aria-pressed="${k === sumTab}">${n}</button>`).join("");
+  if (sumTab === "maps") {
+    const all = [...(live ? [live] : []), ...loadSessions()];
+    $("lvlCard").hidden = !all.length; renderMaps(all); return;
+  }
+  $("sumHint").textContent = "Fighting time, from all saved sessions. Click a level to see its sessions.";
   const by = new Map();
   for (const s of [...(live ? [live] : []), ...loadSessions()]) for (const q of levelParts(s)) {
-    const v = by.get(q.lv) || { mins: 0, exp: 0, cost: 0, costExp: 0, mesos: 0, anyMesos: false };
+    const v = by.get(q.lv) || { mins: 0, exp: 0, cost: 0, costExp: 0, mesos: 0, anyMesos: false, net: 0, netExp: 0 };
     v.mins += q.mins; v.exp += Math.max(0, q.exp);
     if (q.cost != null) { v.cost += q.cost; v.costExp += Math.max(0, q.exp); }
     if (q.mesos != null) { v.mesos += q.mesos; v.anyMesos = true; }
+    if (q.cost != null && q.mesos != null) { v.net += q.mesos - q.cost; v.netExp += Math.max(0, q.exp); }
     by.set(q.lv, v);
   }
   const lvs = [...by.keys()].sort((a, b) => b - a);
   $("lvlCard").hidden = !lvs.length;
   $("lvlAll").hidden = lvs.length <= 3; $("lvlAll").textContent = allLevels ? "Last 3" : `All ${lvs.length} levels`;
-  $("lvls").innerHTML = "<tr><th>Level</th><th>Time</th><th>Potions</th><th>Mesos picked up</th><th>Tracked</th><th>Whole level</th></tr>" + lvs.slice(0, allLevels ? lvs.length : 3).map((L, i) => {
+  $("lvls").innerHTML = "<tr><th>Level</th><th>Time</th><th>Potions</th><th>Mesos picked up</th><th title=\"Mesos picked up minus potions used\">Net</th><th title=\"How much of the level this page saw. The rest was played without it.\">Tracked</th><th title=\"Estimate: the time and potions of the tracked part, stretched to 100% of the level\">Est. for 100%</th></tr>" + lvs.slice(0, allLevels ? lvs.length : 3).map((L, i) => {
     const v = by.get(L), need = EXP_TABLE[L], cov = Math.min(1, v.exp / need), costCov = Math.min(1, v.costExp / need);
     const partCost = v.costExp < v.exp * 0.97;   // potions weren't tracked in some of the sessions
     const cost = !v.costExp ? "—" : fmt(Math.round(v.cost)) + (partCost ? "+" : "");
     const est = [cov >= 0.05 && cov < 0.97 ? `≈ ${dur(v.mins / cov)}` : "", costCov >= 0.05 && costCov < 0.97 ? `≈ ${fmt(Math.round(v.cost / costCov))} potions` : ""].filter(Boolean).join(" · ");
-    return `<tr${L === pickLevel ? ' class="on"' : ""}><td class="l"><button class="lnk" data-l="${L}" title="Show this level's sessions">${L} → ${L + 1}</button></td><td>${dur(v.mins)}</td>` +
+    return `<tr${pick && pick.lv === L ? ' class="on"' : ""}><td class="l"><button class="lnk" data-l="${L}" title="Show this level's sessions">${L} → ${L + 1}</button></td><td>${dur(v.mins)}</td>` +
       `<td class="m"${partCost && v.costExp ? ` title="Potions were tracked for ${Math.round(costCov * 100)}% of the level only"` : ""}>${cost}</td>` +
       `<td>${v.anyMesos ? fmt(Math.round(v.mesos)) : "—"}</td>` +
-      `<td>${cov >= 0.97 ? "whole level" : Math.round(cov * 100) + "%"}${i ? "" : " · now"}</td><td class="e">${est || "—"}</td></tr>`;
+      `<td${v.netExp && v.netExp < v.exp * 0.97 ? ` title="Only from the sessions where both mesos and potions were read"` : ""}>${netHtml(v.netExp ? v.net : null)}</td>` +
+      `<td>${cov >= 0.97 ? "100%" : Math.round(cov * 100) + "%"}${i ? "" : " · now"}</td><td class="e">${est || "—"}</td></tr>`;
   }).join("");
 }
 function showSessionNow(now) {                // the running session, averaged over all of it
@@ -1960,7 +2012,7 @@ function showSessionNow(now) {                // the running session, averaged o
   $("sessNow").hidden = !stream;
   const used = usedHtml(usedItems(), "Potions spent: ");
   renderLevels(T.saved ? null : s);
-  $("sessLine").innerHTML = "This session: " + (s ? sessLine(s) : "starting…") + (used ? ` · ${used}` : "");
+  $("sessLine").innerHTML = "This session: " + (s ? sessLine(s) : "starting…") + (used ? ` · ${used}` : "") + (s && netOf(s) != null ? ` · net ${netHtml(netOf(s))}` : "");
 }
 // The potions summary opens in a layer over the page: below its line, or above it when there is more
 // room there; it scrolls inside if it is taller than that.
@@ -1983,7 +2035,62 @@ document.addEventListener("mouseover", (e) => {
 });
 document.documentElement.addEventListener("mouseleave", () => { potPop.hidden = true; });
 window.addEventListener("scroll", (e) => { if (e.target !== potPop) potPop.hidden = true; }, { passive: true, capture: true });
-$("sessClear").onclick = () => { if (confirm("Delete all saved sessions? The levels summary is made from them, so it is deleted too.")) { localStorage.removeItem(SESS_KEY); renderSessions(); } };
+$("sessClear").onclick = () => { if (confirm("Delete all saved sessions? The levels and maps summaries are made from them, so they are deleted too.")) { localStorage.removeItem(SESS_KEY); pick = null; renderSessions(); } };
+// Backup: everything this page learned, in one file. Restoring only adds: a session already here
+// (same start time) stays as it is. The file is checked field by field, since it may be anyone's.
+$("bkSave").onclick = () => {
+  let sigs = {}; try { sigs = JSON.parse(localStorage.getItem(MAPS_KEY)) || {}; } catch (e) {}
+  const data = { app: "MapleFriend", v: 1, saved: new Date().toISOString(), sessions: loadSessions(), maps: sigs, mapSamples: mapSamples(), icons: iconNames() };
+  const a = document.createElement("a"), d = new Date();
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: "application/json" }));
+  a.download = `maplefriend-backup-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}.json`;
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+};
+function cleanSession(s) {
+  const num = (v) => typeof v === "number" && isFinite(v) ? v : null, str = (v) => typeof v === "string" ? v.slice(0, 80) : null;
+  if (!s || typeof s !== "object") return null;
+  const o = {};
+  for (const k of ["at", "mins", "exp", "levels", "lv0", "p0", "lv1", "p1"]) o[k] = num(s[k]);
+  if ([o.at, o.mins, o.exp, o.lv0, o.p0, o.lv1, o.p1].includes(null) || o.mins <= 0) return null;
+  o.mesos = num(s.mesos); o.map = str(s.map); o.party = Math.min(6, Math.max(1, Math.round(num(s.party) || 1)));
+  if (Array.isArray(s.used)) o.used = s.used.filter(u => u && typeof u === "object").slice(0, 60).map(u => ({ name: str(u.name), n: num(u.n) || 0, got: num(u.got) || 0, p: num(u.p),
+    icon: typeof u.icon === "string" && /^data:image\/(png|gif);base64,[A-Za-z0-9+\/=]*$/.test(u.icon) ? u.icon : undefined }));
+  if (typeof s.inv === "boolean") o.inv = s.inv;
+  if (Array.isArray(s.marks)) {
+    const m = s.marks.map(x => x && { lv: num(x.lv), mins: num(x.mins), exp: num(x.exp), cost: num(x.cost), mesos: num(x.mesos) });
+    if (m.length && m.every(x => x && x.lv !== null && x.mins !== null && x.exp !== null)) o.marks = m;
+  }
+  if (!o.map && s.title && typeof s.title.sig === "string" && Array.isArray(s.title.words)) o.title = s.title;   // a map not named yet
+  return o;
+}
+function restoreBackup(text) {                // returns what to tell the user
+  let d; try { d = JSON.parse(text); } catch (e) { d = null; }
+  if (!d || d.app !== "MapleFriend" || !Array.isArray(d.sessions)) return "This isn't a MapleFriend backup file. Nothing was changed.";
+  const have = loadSessions(), at = new Set(have.map(s => s.at)), add = [];
+  for (const s of d.sessions.map(cleanSession)) if (s && !at.has(s.at)) { at.add(s.at); add.push(s); }
+  if (add.length && !storeSessions([...have, ...add].sort((a, b) => b.at - a.at))) return "The browser has no room for these sessions. Nothing was changed.";
+  const put = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+  if (d.maps && typeof d.maps === "object") {
+    let mine = {}; try { mine = JSON.parse(localStorage.getItem(MAPS_KEY)) || {}; } catch (e) {}
+    put(MAPS_KEY, { ...Object.fromEntries(Object.entries(d.maps).filter(([, v]) => typeof v === "string")), ...mine });
+  }
+  if (Array.isArray(d.mapSamples)) {
+    const mine = mapSamples(), names = new Set(mine.map(s => s.name));
+    put(FONT_KEY, [...mine, ...d.mapSamples.filter(s => s && typeof s.name === "string" && Array.isArray(s.words) && !names.has(s.name))].slice(0, 80)); mapFont = null;
+  }
+  if (Array.isArray(d.icons)) {
+    const mine = iconNames(), ok = d.icons.filter(e => e && typeof e.n === "string" && Array.isArray(e.f) && e.f.length === ICON_SEED[0].f.length && e.f.every(Number.isFinite));
+    put(ICON_NAMES_KEY, [...mine, ...ok.filter(e => !mine.some(m => featDist(m.f, e.f) < INV_SAME))].slice(0, 200));
+  }
+  pick = null; renderSessions(); fillMapList();
+  const skipped = d.sessions.length - add.length;
+  return `Added ${add.length} session${add.length === 1 ? "" : "s"}.` + (skipped ? ` ${skipped} skipped (already here, or not readable).` : "");
+}
+$("bkLoad").onclick = () => $("bkFile").click();
+$("bkFile").onchange = async () => {
+  const f = $("bkFile").files[0]; $("bkFile").value = ""; if (!f) return;
+  alert(restoreBackup(await f.text()));
+};
 window.addEventListener("pagehide", saveSession);   // closing the tab also saves the session
 fillMapList(); renderSessions();
 
