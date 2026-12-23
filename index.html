@@ -47,9 +47,10 @@ button:disabled{opacity:.4;cursor:default}
 #sess td.mp:hover{text-decoration:underline dotted}
 .pot{position:relative;cursor:help;white-space:nowrap}
 .pot>b{color:var(--gold,#ffd166)}
-.pot .pop{display:none;position:absolute;right:0;top:100%;z-index:50;min-width:250px;max-width:320px;padding:8px 10px;margin-top:4px;
+.pot .pop{display:none}                       /* the text only; #potPop shows it over the page, so the page never grows */
+#potPop{position:fixed;z-index:1000;box-sizing:border-box;width:310px;max-width:calc(100vw - 16px);overflow-y:auto;padding:8px 10px;
   background:#11162b;border:1px solid rgba(255,255,255,.18);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.5);white-space:normal;text-align:left;font-size:12px}
-.pot:hover .pop{display:block}
+#potPop[hidden]{display:none}
 .pop .ph{color:var(--mute);font-size:11px;text-transform:uppercase;letter-spacing:.05em;margin:4px 0 2px}
 .pop .pr{display:flex;align-items:center;gap:6px;padding:1px 0}
 .pop .pr img{width:22px;height:22px;image-rendering:pixelated}
@@ -1423,7 +1424,7 @@ const ICON_NAMES_KEY = "mf_iconnames";
 // Icons named in advance (from the owner's screenshots), so these need no hovering. ICON_SEED-BEGIN
 const ICON_SEED = [{"f":[216,213,202,171,166,151,158,155,144,220,217,207,220,217,207,220,217,207,220,217,207,220,217,207,178,175,167,143,127,70,171,163,134,147,151,147,182,181,173,225,223,213,225,223,213,225,223,213,220,217,207,108,113,106,155,170,171,197,212,214,226,232,232,163,167,163,225,223,213,225,223,213,220,217,207,196,195,186,119,130,131,204,163,114,225,172,112,244,217,184,164,152,135,225,223,213,220,217,207,225,223,213,145,108,67,216,109,4,226,112,4,230,122,11,222,150,74,164,164,158,211,123,26,164,164,158,144,130,113,224,222,212,161,159,152,216,214,205],"n":"Orange Potion"},{"f":[216,213,202,171,166,151,158,155,144,220,217,207,220,217,207,220,217,207,220,217,207,220,217,207,178,175,167,143,127,70,171,163,134,147,151,147,182,181,173,225,223,213,225,223,213,225,223,213,220,217,207,108,113,106,155,170,171,197,212,214,226,232,232,163,167,163,225,223,213,225,223,213,220,217,207,196,195,186,120,138,145,209,221,224,229,240,240,245,249,249,165,168,164,225,223,213,220,217,207,225,223,213,152,156,157,234,235,239,241,242,244,243,245,245,234,241,242,159,160,156,219,225,227,159,160,156,137,144,142,224,222,212,161,159,152,216,214,205],"n":"White Potion"},{"f":[216,213,202,171,166,151,158,155,144,220,217,207,220,217,207,220,217,207,220,217,207,220,217,207,178,175,167,143,127,70,171,163,134,147,151,147,182,181,173,225,223,213,225,223,213,225,223,213,220,217,207,108,113,106,155,170,171,197,212,214,226,232,232,163,167,163,225,223,213,225,223,213,220,217,207,196,195,186,106,124,146,102,111,226,106,112,240,172,187,249,133,138,164,225,223,213,220,217,207,225,223,213,60,64,163,0,0,233,0,0,242,8,11,249,53,70,243,164,164,158,23,25,239,164,164,158,109,112,150,224,222,212,161,159,152,216,214,205],"n":"Blue Potion"},{"f":[216,213,202,192,189,180,220,217,207,220,217,207,220,217,207,220,217,207,220,217,207,220,217,207,192,189,180,135,121,70,126,129,117,196,195,186,225,223,213,225,223,213,225,223,213,225,223,213,220,217,207,89,95,86,146,165,170,178,187,185,210,209,199,225,223,213,225,223,213,225,223,213,220,217,207,196,195,186,96,155,122,31,201,91,129,184,152,167,171,167,182,182,174,225,223,213,220,217,207,225,223,213,210,209,199,88,150,110,31,211,96,80,244,143,65,225,128,182,183,177,4,225,88,111,163,129,11,162,60,147,159,149,111,125,114,212,210,201],"n":"Destructive Potion"},{"f":[216,213,202,220,217,207,220,217,207,220,217,207,220,217,207,220,217,207,220,217,207,220,217,207,220,217,207,225,223,213,225,223,213,184,183,159,172,169,133,225,223,213,225,223,213,225,223,213,220,217,207,225,223,213,188,187,143,239,239,85,255,244,0,180,165,79,225,223,213,225,223,213,220,217,207,196,195,186,223,223,122,255,255,69,255,250,0,255,229,0,172,165,133,225,223,213,220,217,207,182,181,173,239,239,95,255,255,0,255,252,0,255,221,0,174,164,119,225,223,213,210,209,199,225,223,213,211,209,200,224,222,212,161,159,152,216,214,205],"n":"Lemon"},{"f":[216,213,202,171,166,151,158,155,144,220,217,207,220,217,207,220,217,207,220,217,207,220,217,207,178,175,167,143,127,70,171,163,134,147,151,147,182,181,173,225,223,213,225,223,213,225,223,213,220,217,207,108,113,106,155,170,171,197,212,214,226,232,232,163,167,163,225,223,213,225,223,213,220,217,207,196,195,186,114,124,131,177,111,114,195,112,112,228,180,180,156,137,134,225,223,213,220,217,207,225,223,213,118,64,64,158,0,0,168,0,0,175,10,10,179,68,68,164,164,158,155,25,25,164,164,158,132,112,109,224,222,212,161,159,152,216,214,205],"n":"Red Potion"},{"f":[216,213,202,220,217,207,220,217,207,220,217,207,220,217,207,220,217,207,220,217,207,220,217,207,220,217,207,225,223,213,225,223,213,225,223,213,225,223,213,225,223,213,225,223,213,225,223,213,220,217,207,225,223,213,225,223,213,182,181,173,153,147,135,175,171,160,196,195,186,225,223,213,220,217,207,154,153,146,131,101,79,142,95,53,160,115,54,143,108,42,177,134,96,172,167,152,118,110,86,171,141,80,177,137,58,181,151,68,149,125,49,144,128,65,151,138,73,96,89,52,96,90,76,196,195,186,211,209,200,224,222,212,161,159,152,216,214,205],"n":"Unagi"},{"f":[216,213,202,220,217,207,220,217,207,178,175,167,165,164,159,162,163,159,220,217,207,220,217,207,220,217,207,225,223,213,188,167,168,209,111,144,185,136,157,195,56,100,196,183,179,225,223,213,220,217,207,171,150,150,205,78,120,177,95,124,228,59,111,238,68,119,171,62,97,225,223,213,220,217,207,167,162,163,192,207,214,190,185,195,222,70,115,234,99,141,129,127,130,225,223,213,220,217,207,174,136,145,235,172,191,225,189,204,184,167,183,174,174,177,131,116,124,225,223,213,172,75,106,225,223,213,184,172,168,224,222,212,161,159,152,216,214,205],"n":"Pet Food"}];
 // ICON_SEED-END
-let invItems = [], invEmpty = null;           // invItems: {feat, total, pos, used, got, gotPending, img, px, name}
+let invItems = [], invEmpty = null;           // invItems: {feat, feats (its looks), total, pos, used, got, gotPending, img, px, name}
 const INV_SAME = 5;                           // icon look distance below which two slots are one item
 function iconNames() { try { return JSON.parse(localStorage.getItem(ICON_NAMES_KEY)) || []; } catch (e) { return []; } }
 function nameForFeat(feat) {
@@ -1457,9 +1458,16 @@ function tickInv(fw, fh) {
   for (const s of slots) {
     if (s.count == null || !s.feat || s.timed) continue;   // event items (clock) cost nothing: not tracked
     let it = null, bd = INV_SAME;
-    for (const k of invItems) { const dd = featDist(k.feat, s.feat); if (dd < bd) { bd = dd; it = k; } }
-    if (!it) { it = { feat: s.feat, total: null, pos: null, used: 0, got: 0, gotPending: 0, name: nameForFeat(s.feat) }; invItems.push(it); }
-    if (!it.img) { it.img = slotIcon(img, s); it.px = slotPixels(img, s); }
+    for (const k of invItems) for (const ft of k.feats) { const dd = featDist(ft, s.feat); if (dd < bd) { bd = dd; it = k; } }
+    if (!it) {
+      it = { feat: s.feat, feats: [s.feat], total: null, pos: null, used: 0, got: 0, gotPending: 0, name: nameForFeat(s.feat),
+             img: slotIcon(img, s), px: slotPixels(img, s) };
+      identify(it);
+      // The same item can look different (the game dims the inventory, video compression): a new look
+      // of a known item belongs to that item. As two items, its potions would be counted twice.
+      const twin = it.name && invItems.find(k => k.name === it.name);
+      if (twin) { twin.feats.push(s.feat); it = twin; } else invItems.push(it);
+    }
     identify(it);
     const v = seen.get(it) || { total: 0, pos: [] };
     v.total += s.count; v.pos.push(s.c + "," + s.r); seen.set(it, v);
@@ -1564,7 +1572,14 @@ const potCost = (list) => (list || []).reduce((s, u) => s + (u.n && u.p ? u.p * 
 // "Potions 6.2k" with a summary that opens on hover: what was used (and its cost), what was received.
 function usedHtml(list, label = "") {
   // Items without a name are event items (clock) saved by older versions, or unrecognised: not shown.
-  list = (list || []).filter(u => u.name);
+  // Older versions could save one item as several rows: they are joined.
+  const byName = new Map();
+  for (const u of list || []) {
+    if (!u.name) continue;
+    const m = byName.get(u.name);
+    if (m) { m.n += u.n; m.got += u.got; m.p = m.p || u.p; } else byName.set(u.name, { ...u });
+  }
+  list = [...byName.values()].sort((a, b) => b.n - a.n || b.got - a.got);
   if (!list.length) return "";
   const usedL = list.filter(u => u.n > 0), gotL = list.filter(u => u.got > 0);
   const cost = potCost(list), unpriced = usedL.some(u => !u.p);
@@ -1852,6 +1867,27 @@ function showSessionNow(now) {                // the running session, averaged o
   const used = usedHtml(usedItems(), "Potions spent: ");
   $("sessLine").innerHTML = "This session: " + (s ? sessLine(s) : "starting…") + (used ? ` · ${used}` : "");
 }
+// The potions summary opens in a layer over the page: below its line, or above it when there is more
+// room there; it scrolls inside if it is taller than that.
+const potPop = document.createElement("div");
+potPop.id = "potPop"; potPop.className = "pop"; potPop.hidden = true; document.body.appendChild(potPop);
+function showPot(pot) {
+  const html = pot.querySelector(".pop").innerHTML;
+  if (potPop.dataset.html !== html) { potPop.innerHTML = html; potPop.dataset.html = html; }
+  potPop.hidden = false; potPop.style.maxHeight = "none";
+  const r = pot.getBoundingClientRect(), vw = document.documentElement.clientWidth, vh = window.innerHeight;
+  const below = vh - r.bottom - 8, above = r.top - 8, h = potPop.offsetHeight, up = h > below && above > below;
+  const mh = Math.min(h, up ? above : below);
+  potPop.style.maxHeight = mh + "px";
+  potPop.style.top = (up ? r.top - mh : r.bottom) + "px";
+  potPop.style.left = Math.max(8, Math.min(vw - potPop.offsetWidth - 8, r.right - potPop.offsetWidth)) + "px";
+}
+document.addEventListener("mouseover", (e) => {
+  const pot = e.target.closest && e.target.closest(".pot");
+  if (pot) showPot(pot); else if (!potPop.contains(e.target)) potPop.hidden = true;
+});
+document.documentElement.addEventListener("mouseleave", () => { potPop.hidden = true; });
+window.addEventListener("scroll", () => { potPop.hidden = true; }, { passive: true });
 $("sessClear").onclick = () => { if (confirm("Delete the saved sessions?")) { localStorage.removeItem(SESS_KEY); renderSessions(); } };
 window.addEventListener("pagehide", saveSession);   // closing the tab also saves the session
 fillMapList(); renderSessions();
