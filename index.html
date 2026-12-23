@@ -28,14 +28,16 @@ button.main:hover:not(:disabled){filter:brightness(1.08);background:linear-gradi
 button:disabled{opacity:.4;cursor:default}
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .cols{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:14px;align-items:start}
-#sessCard{grid-column:1/-1}                  /* the sessions table gets the full width */
+#sessCard,#lvlCard{grid-column:1/-1}                  /* the sessions table gets the full width */
 .sess-head{display:flex;justify-content:space-between;align-items:center}
 #sessClear{min-height:24px;padding:0 10px;font-size:12px;font-weight:500}
 .sess-now{margin-top:8px;padding:8px 11px;border-radius:12px;font-size:13px;background:rgba(108,199,255,.1);border:1px solid rgba(108,199,255,.22);color:#cfe9ff}
 .sess-now b{color:#fff}
-#sess{width:100%;border-collapse:collapse;margin-top:6px;font-size:12px}
-#sess th{color:var(--mute);font-weight:600;text-align:left;padding:4px 6px 4px 0;font-size:11px;letter-spacing:.04em;text-transform:uppercase}
-#sess td{padding:5px 5px 5px 0;border-top:1px solid var(--line);white-space:nowrap}
+#sess,#lvls{width:100%;border-collapse:collapse;margin-top:6px;font-size:12px}
+#sess th,#lvls th{color:var(--mute);font-weight:600;text-align:left;padding:4px 6px 4px 0;font-size:11px;letter-spacing:.04em;text-transform:uppercase}
+#sess td,#lvls td{padding:5px 5px 5px 0;border-top:1px solid var(--line);white-space:nowrap}
+#lvls td.l{color:var(--green);font-weight:600} #lvls td.m{color:var(--gold)} #lvls td.e{color:var(--mute)}
+#lvlCard .sub{margin-top:6px}
 #sess td.x{color:var(--sky);font-weight:600} #sess td.m{color:var(--gold)} #sess td.l{color:var(--green)}
 #sessEmpty{margin-top:6px}
 .sess-ctl{display:flex;gap:8px;align-items:center;margin-top:6px}
@@ -173,6 +175,12 @@ ol{color:var(--mute);padding-left:20px}
           <label>Party <select id="partyIn"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option></select></label></div></div>
       <table id="sess"></table>
       <div id="sessEmpty" class="sub">Each session is summed up here when you press Stop (kept in this browser only).</div>
+    </section>
+
+    <section class="card" id="lvlCard" hidden>
+      <div class="sess-head"><span class="lbl">Levels</span></div>
+      <table id="lvls"></table>
+      <div class="sub">Fighting time only, added up from the sessions above and older ones. "Whole level" is an estimate for a level that was only partly tracked.</div>
     </section>
   </div>
 
@@ -1077,6 +1085,7 @@ const T = {
   reset() {
     this.start = null; this.gained = 0; this.history = []; this.levels = 0;
     this.last = null; this.odd = []; this.first = null; this.saved = false;
+    this.marks = [];                        // at each level-up: the session's totals until then
   },
   // one confirmed reading: {value, pct, fill, level}
   offer(r, now) {
@@ -1342,6 +1351,10 @@ async function tick() {
   }
   if (moved) { lastMove = now; MS.gained += MS.pending; MS.pending = 0; commitGot(); }
   T.offer(r, now);
+  if (T.levels > T.marks.length) {
+    T.marks.push({ lv: r.level - 1, mins: (now - T.start) / 60000, exp: T.gained - r.value,
+                   cost: potCost(usedItems()), mesos: MS.start !== null ? MS.gained : null });
+  }
   T.mark(now);
   show(now, r);
 }
@@ -1584,7 +1597,7 @@ function usedHtml(list, label = "") {
   const usedL = list.filter(u => u.n > 0), gotL = list.filter(u => u.got > 0);
   const cost = potCost(list), unpriced = usedL.some(u => !u.p);
   const iconOf = (u) => ((window.MF_ICONS || []).find(o => o.n === u.name) || {}).src || u.icon;   // the game's own picture
-  const row = (u, n, money) => `<div class="pr"><img src="${iconOf(u)}" alt=""><span class="pn">${u.name ? esc(u.name) : "<i>unknown: hover it once in the inventory</i>"}</span>` +
+  const row = (u, n, money) => `<div class="pr"><img src="${iconOf(u) || "data:,"}" alt=""><span class="pn">${u.name ? esc(u.name) : "<i>unknown: hover it once in the inventory</i>"}</span>` +
     `<b>×${n.toLocaleString("en-US")}</b>${money ? `<span class="pm">${u.p ? fmt(u.p * n) : "?"}</span>` : ""}</div>`;
   const pop = `<span class="pop">` +
     (usedL.length ? `<div class="ph">Used</div>${usedL.map(u => row(u, u.n, true)).join("")}<div class="pt">Spent: <b>${fmt(cost)}</b>${unpriced ? " + items without a price" : ""}</div>` : "<div class='ph'>Nothing used</div>") +
@@ -1748,7 +1761,7 @@ $("start").onclick = async () => {
 
 // ---------------------------------------------------------------- sessions
 // A session = from Share (or "Start counting again") to Stop. Its summary counts fighting time only
-// (pauses and idle are left out, like the rates). Kept in this browser (localStorage), last 30.
+// (pauses and idle are left out, like the rates). Kept in this browser (localStorage), last 200 (the levels summary adds them up).
 const SESS_KEY = "mf_sessions";
 let sessionStart = null;
 // Map: read from the minimap every 15 s; the session gets the map it was read on most while
@@ -1808,7 +1821,8 @@ function sessionSummary(now) {
            lv0: T.first.level, p0: T.first.pct, lv1: T.last.level, p1: T.last.pct,
            mesos: MS.start !== null ? MS.gained : null, map: sessionMap(), party: partySize(),
            title: sessionMap() ? undefined : sessionTitle() || undefined,
-           used: usedItems() };
+           used: usedItems(), inv: invEmpty !== null,          // inv: the Use tab was read at least once
+           marks: T.marks.length ? T.marks : undefined };
 }
 function loadSessions() { try { return JSON.parse(localStorage.getItem(SESS_KEY)) || []; } catch (e) { return []; } }
 function saveSession() {
@@ -1816,7 +1830,10 @@ function saveSession() {
   if (!s || T.saved || s.mins < 2) return;  // too short to say anything
   T.saved = true;
   const list = loadSessions(); list.unshift(s);
-  try { localStorage.setItem(SESS_KEY, JSON.stringify(list.slice(0, 30))); } catch (e) { /* storage full or blocked */ }
+  const known = new Set((window.MF_ICONS || []).map(o => o.n));
+  list.forEach((x, i) => { for (const u of x.used || []) if (i >= 30 || known.has(u.name)) delete u.icon; });
+  try { localStorage.setItem(SESS_KEY, JSON.stringify(list.slice(0, 200))); }
+  catch (e) { try { localStorage.setItem(SESS_KEY, JSON.stringify(list.slice(0, 30))); } catch (e2) { /* storage blocked */ } }
   renderSessions();
 }
 const perH = (v, mins) => v == null || mins <= 0 ? "—" : fmt(v / (mins / 60));
@@ -1840,6 +1857,7 @@ function renderSessions() {
       `<td class="mp" data-i="${i}" title="${s.map ? esc(s.map) + " · " : ""}Click to change the map or party">${s.party > 1 ? `<span class=pty>👥${s.party}</span> ` : ""}` +
       `${s.map ? esc(s.map) : "<span class=dim>+ map</span>"}</td><td class="us">${s.used ? usedHtml(s.used) || "—" : ""}</td>` +
       `<td><button class="del" data-del="${i}" title="Delete this session" aria-label="Delete this session">✕</button></td></tr>`).join("");
+  renderLevels(null);
 }
 // A saved session's map and party can be fixed afterwards, or the session deleted.
 $("sess").onclick = (e) => {
@@ -1861,10 +1879,57 @@ $("sess").onclick = (e) => {
   try { localStorage.setItem(SESS_KEY, JSON.stringify(list)); } catch (err) {}
   renderSessions(); fillMapList();
 };
+// A session's time, EXP, potion cost and mesos for each level it was on: [{lv, mins, exp, cost, mesos}].
+// Level-ups are marked as they happen; older sessions without marks are divided by EXP.
+// cost is null when the session's potions weren't read.
+function levelParts(s) {
+  const cost = s.used && (s.inv || s.used.length) ? potCost(s.used) : null;
+  const all = { mins: s.mins, exp: s.exp, cost, mesos: s.mesos };
+  if (!EXP_TABLE[s.lv0]) return [];
+  if (s.marks) {
+    const out = []; let a = { mins: 0, exp: 0, cost: 0, mesos: 0 };
+    for (const m of [...s.marks, { ...all, lv: s.lv1 }]) {
+      const d = (k) => Math.max(0, (m[k] || 0) - (a[k] || 0));
+      out.push({ lv: m.lv, mins: d("mins"), exp: d("exp"), cost: cost == null ? null : d("cost"), mesos: s.mesos == null ? null : d("mesos") });
+      a = m;
+    }
+    return out;
+  }
+  if (!(s.lv1 > s.lv0)) return [{ lv: s.lv0, ...all }];
+  const segs = [];
+  for (let L = s.lv0; L <= s.lv1 && EXP_TABLE[L]; L++)
+    segs.push({ lv: L, exp: EXP_TABLE[L] * ((L === s.lv1 ? s.p1 : 100) - (L === s.lv0 ? s.p0 : 0)) / 100 });
+  const sum = segs.reduce((n, g) => n + g.exp, 0) || 1;
+  const part = (v, g) => v == null ? null : v * g.exp / sum;
+  return segs.map(g => ({ lv: g.lv, exp: g.exp, mins: part(s.mins, g), cost: part(cost, g), mesos: part(s.mesos, g) }));
+}
+function renderLevels(live) {                 // live: the running session, not saved yet
+  const by = new Map();
+  for (const s of [...(live ? [live] : []), ...loadSessions()]) for (const q of levelParts(s)) {
+    const v = by.get(q.lv) || { mins: 0, exp: 0, cost: 0, costExp: 0, mesos: 0, anyMesos: false };
+    v.mins += q.mins; v.exp += Math.max(0, q.exp);
+    if (q.cost != null) { v.cost += q.cost; v.costExp += Math.max(0, q.exp); }
+    if (q.mesos != null) { v.mesos += q.mesos; v.anyMesos = true; }
+    by.set(q.lv, v);
+  }
+  const lvs = [...by.keys()].sort((a, b) => b - a);
+  $("lvlCard").hidden = !lvs.length;
+  $("lvls").innerHTML = "<tr><th>Level</th><th>Time</th><th>Potions</th><th>Mesos picked up</th><th>Tracked</th><th>Whole level</th></tr>" + lvs.map((L, i) => {
+    const v = by.get(L), need = EXP_TABLE[L], cov = Math.min(1, v.exp / need), costCov = Math.min(1, v.costExp / need);
+    const partCost = v.costExp < v.exp * 0.97;   // potions weren't tracked in some of the sessions
+    const cost = !v.costExp ? "—" : fmt(Math.round(v.cost)) + (partCost ? "+" : "");
+    const est = [cov >= 0.05 && cov < 0.97 ? `≈ ${dur(v.mins / cov)}` : "", costCov >= 0.05 && costCov < 0.97 ? `≈ ${fmt(Math.round(v.cost / costCov))} potions` : ""].filter(Boolean).join(" · ");
+    return `<tr><td class="l">${L} → ${L + 1}</td><td>${dur(v.mins)}</td>` +
+      `<td class="m"${partCost && v.costExp ? ` title="Potions were tracked for ${Math.round(costCov * 100)}% of the level only"` : ""}>${cost}</td>` +
+      `<td>${v.anyMesos ? fmt(Math.round(v.mesos)) : "—"}</td>` +
+      `<td>${cov >= 0.97 ? "whole level" : Math.round(cov * 100) + "%"}${i ? "" : " · now"}</td><td class="e">${est || "—"}</td></tr>`;
+  }).join("");
+}
 function showSessionNow(now) {                // the running session, averaged over all of it
   const s = sessionSummary(now);
   $("sessNow").hidden = !stream;
   const used = usedHtml(usedItems(), "Potions spent: ");
+  renderLevels(T.saved ? null : s);
   $("sessLine").innerHTML = "This session: " + (s ? sessLine(s) : "starting…") + (used ? ` · ${used}` : "");
 }
 // The potions summary opens in a layer over the page: below its line, or above it when there is more
@@ -1888,7 +1953,7 @@ document.addEventListener("mouseover", (e) => {
 });
 document.documentElement.addEventListener("mouseleave", () => { potPop.hidden = true; });
 window.addEventListener("scroll", () => { potPop.hidden = true; }, { passive: true });
-$("sessClear").onclick = () => { if (confirm("Delete the saved sessions?")) { localStorage.removeItem(SESS_KEY); renderSessions(); } };
+$("sessClear").onclick = () => { if (confirm("Delete all saved sessions? The levels summary is made from them, so it is deleted too.")) { localStorage.removeItem(SESS_KEY); renderSessions(); } };
 window.addEventListener("pagehide", saveSession);   // closing the tab also saves the session
 fillMapList(); renderSessions();
 
