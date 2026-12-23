@@ -83,6 +83,7 @@ button:disabled{opacity:.4;cursor:default}
 .bar{height:6px;border-radius:999px;background:rgba(255,255,255,.08);overflow:hidden;margin-top:7px}
 .bar i{display:block;height:100%;width:0;border-radius:inherit;background:linear-gradient(90deg,#8bd94f,#e3e548);transition:width .6s ease}
 .avg{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin-top:8px}
+.row[hidden]{display:none}
 .chips{gap:4px}
 .chips button{min-height:24px;padding:0 10px;font-size:12px}
 .chips button[aria-pressed=true]{background:var(--violet);color:#fff;border-color:transparent}
@@ -1842,22 +1843,22 @@ function sessLine(s) {
   return `${dur(s.mins)} · <b>${perH(s.exp, s.mins)}</b> EXP/h` + (s.mesos != null ? ` · <b>${perH(s.mesos, s.mins)}</b> mesos/h` : "") +
     ` · Lv ${s.lv0} ${s.p0.toFixed(1)}% → Lv ${s.lv1} ${s.p1.toFixed(1)}%`;
 }
-// The table shows one period (the last 24 h on every visit), or the sessions of one level when a
-// level is clicked in the levels summary (then of any age).
-const RANGES = [["24 h", 1], ["3 days", 3], ["Week", 7], ["All", Infinity]];
-let rangeDays = 1, pickLevel = null;
+// The table shows the latest sessions (5 on every visit; by count and not by date, so it isn't empty
+// after a break), or all sessions of one level when it is clicked in the levels summary.
+const RANGES = [["Last 5", 5], ["10", 10], ["20", 20], ["All", Infinity]];
+let showLast = 5, pickLevel = null;
 $("sessRange").onclick = (e) => {
   const b = e.target.closest("button"); if (!b) return;
-  pickLevel = null; if (b.dataset.d) rangeDays = +b.dataset.d;
+  pickLevel = null; if (b.dataset.d) showLast = +b.dataset.d;
   renderSessions();
 };
 function renderSessions() {
   const list = loadSessions();
-  const shown = list.map((s, i) => [s, i]).filter(([s]) => pickLevel !== null
-    ? levelParts(s).some(q => q.lv === pickLevel && q.mins > 0) : s.at >= Date.now() - rangeDays * 86400000);
+  const shown = list.map((s, i) => [s, i]).filter(([s, i]) => pickLevel !== null
+    ? levelParts(s).some(q => q.lv === pickLevel && q.mins > 0) : i < showLast);
   $("sessRange").hidden = !list.length;
-  $("sessRange").innerHTML = RANGES.map(([n, d]) => `<button data-d="${d}" aria-pressed="${pickLevel === null && d === rangeDays}">${n}</button>`).join("") +
-    (pickLevel !== null ? `<button aria-pressed="true" title="Back to the period">Level ${pickLevel} → ${pickLevel + 1} ✕</button>` : "");
+  $("sessRange").innerHTML = RANGES.map(([n, d]) => `<button data-d="${d}" aria-pressed="${pickLevel === null && d === showLast}">${n}</button>`).join("") +
+    (pickLevel !== null ? `<button aria-pressed="true" title="Back to the latest sessions">Level ${pickLevel} → ${pickLevel + 1} ✕</button>` : "");
   const add = (f) => shown.reduce((n, [s]) => n + (f(s) || 0), 0), mins = add(s => s.mins);
   $("sessSum").innerHTML = !shown.length ? "" : `${shown.length} session${shown.length > 1 ? "s" : ""} · <b>${dur(mins)}</b> · <b>${perH(add(s => s.exp), mins)}</b> EXP/h · potions <b>${fmt(Math.round(add(s => potCost(s.used))))}</b>`;
   // Sessions on maps that weren't known then: name them now if the letters are known by now.
@@ -1866,8 +1867,7 @@ function renderSessions() {
   if (named) try { localStorage.setItem(SESS_KEY, JSON.stringify(list)); } catch (e) {}
   $("sessEmpty").hidden = shown.length > 0;
   $("sessEmpty").textContent = !list.length ? "Each session is summed up here when you press Stop (kept in this browser only)."
-    : pickLevel !== null ? "Only the running session is on this level so far; it is added here when you press Stop."
-    : `No sessions in this period (${list.length} older).`;
+    : "Only the running session is on this level so far; it is added here when you press Stop.";
   $("sessClear").hidden = !list.length;
   const when = (t) => { const d = new Date(t); return d.toLocaleDateString("en-GB", { day: "numeric", month: "numeric" }) + " " + d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }); };
   const pc = (p) => p == null ? "" : `${(+p).toFixed(1)}%`;
