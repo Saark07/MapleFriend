@@ -743,8 +743,80 @@ const TGLYPHS = {
   "0|#....#/.#..#./....../..##../..##../....../.#..#./#....#": "x",
   "-3|#...#/#...#/#...#/#...#/.#.#./.#.#./.###./.###./..#../..#../#....": "y",
   "0|.##...##../##########/##########/.##...##../.##...##../.##...##../.##...##../..##...##./...#....#.": "tt",
+  "0|..##.../..###../..#.#../..#.#../.#...#./.#...#./.#####./#######/#.....#/#.....#": "A",
+  "0|#.....#/.#...#./......./..###../...#.../...#.../..###../......./.#...#./#.....#": "X",
+  "0|##....##/##....##/##....##/##....##/##....##/##....##/##....##/.#....#./.######./...##...": "U",
+  "0|##/##/##/##/##/##/##/##/##/##~1~0|.#.../##.../..#../..#../...#./...#./....#": "K",
 };
 // TGLYPHS-END
+// The rest of the font, drawn by Windows (dev_tools/tooltip_font.py): up to a few pixels off.
+// TGEN-BEGIN
+const TGEN = {
+  "0|##/##/##/../../../../../##/##": "!",
+  "0|.#....../#.#...../#.#...../#.#...../.#....../......#./.....#.#/.....#.#/.....#.#/......#.": "%",
+  "0|...##.../..#..#../.##..##./..####../..###.../.##.#.../##..##.#/##...###/.#...###/...##...": "&",
+  "7|##/##/##": "'",
+  "-1|.#/.#/.#/##/##/##/.#/.#/.#": "(",
+  "-1|#./#./#./##/##/##/#./#./#.": ")",
+  "1|...##.../...##.../...##.../########/########/...##.../...##.../...##...": "+",
+  "0|##/##": ",",
+  "3|####/####": "-",
+  "3|.#/../../#.": "/",
+  "0|...#.../.#####./.#...#./##...##/##...##/##...##/##...##/.#...#./.#####./...#...": "0",
+  "0|...#/..##/#.##/..##/..##/..##/..##/..##/..##/..##": "1",
+  "0|...##../.#####./.#...##/.#...#./.....#./....#../...#.../..#..../.######/#######": "2",
+  "0|..##../#####./#...##/....#./...#../....#./#...##/#...##/#####./..#...": "3",
+  "0|....##./....##./....##./..#.##./....##./....##./#######/#######/....##./....##.": "4",
+  "0|######/######/#...../#.##../#####./#...#./....##/#...#./#####./.##...": "5",
+  "0|...##../.#####./.#...#./.#...../##.##../######./##...##/.#...##/.#####./...##..": "6",
+  "0|#######/######./.....#./....#../....#../...#.../...#.../...#.../...#.../..##...": "7",
+  "0|..###../.#####./##...##/.#...#./..###../.#####./.#...#./##...##/.#####./...##..": "8",
+  "0|..##.../.#####./##...#./##...##/.######/..##.##/.....#./.#...#./.#####./..##...": "9",
+  "0|#######/#######/##...../##...../######./######./##...../##...../##...../##.....": "F",
+  "0|.....##/.....##/.....##/.....##/.....##/.....##/##...##/.#...##/.#####./..##...": "J",
+  "0|##....##/##....##/###...##/##.#..##/##.#..##/##..#.##/##..#.##/##...###/##...###/##....##": "N",
+  "0|...###.../..#####../.#.....#./.#.....#./##.....##/##.....##/.#.....##/.#...###./.#######./...##....": "Q",
+  "0|########/########/...##.../...##.../...##.../...##.../...##.../...##.../...##.../...##...": "T",
+  "0|#.....#/#.....#/#.....#/.#...#./.#...#./.##.##./..#.#../..###../..###../...#...": "V",
+  "0|#......#/.#....#./.##..##./..#..#../...##.../...##.../...##.../...##.../...##.../...##...": "Y",
+  "0|########/#######./.....#../....##../....#.../...#..../..#...../..#...../.#######/########": "Z",
+  "-3|.##/.../.##/.##/.##/.##/.##/.##/.##/.##/.##/##./#..": "j",
+  "-3|##.##../######./##...#./##...##/##...##/##...#./######./##.##../##...../##...../##.....": "p",
+  "-3|..##.##/.######/.#...##/##...##/##...##/.#...##/.######/..##.##/.....##/.....##/.....##": "q",
+  "0|#...#...#/#...#...#/#...##..#/.#.#.#.#./.#.#.#.#./.###..##./.##...##./..#...#..": "w",
+  "0|#####/#####/...#./..#../..#../.#.../#####/#####": "z",
+};
+// TGEN-END
+const TSHAPES = [...Object.entries(TGLYPHS), ...Object.entries(TGEN)].filter(([k]) => !k.includes("~")).map(([k, c]) => {
+  const [low, s] = k.split("|"), rows = s.split("/");
+  return { c, low: +low, rows, w: rows[0].length, on: s.split("#").length - 1 };
+});
+// The letter whose shape is nearest to a piece's key: at most 20% of its pixels off, and nearer than
+// any other letter. {c, off} or null. (Background colours behind the tooltip change edge pixels.)
+const nearCache = new Map();
+function nearLetter(key) {
+  if (nearCache.has(key)) return nearCache.get(key);
+  const [low, s] = key.split("|"), rows = s.split("/"), w = rows[0].length;
+  let best = null, bd = 99, tie = false;
+  for (const t of TSHAPES) {
+    if (Math.abs(t.w - w) > 1 || Math.abs(t.rows.length - rows.length) > 2 || Math.abs(t.low - low) > 1) continue;
+    const max = Math.floor(0.2 * t.on);
+    for (const dx of t.w === w ? [0] : [0, t.w - w]) {          // widths differ: line up left or right edges
+      let off = 0;
+      const top = Math.max(t.low + t.rows.length, +low + rows.length) - 1, bot = Math.min(t.low, +low);
+      for (let y = top; y >= bot && off <= max; y--) {            // rows counted up from the baseline
+        const a = t.rows[t.rows.length - 1 - (y - t.low)] || "", b = rows[rows.length - 1 - (y - low)] || "";
+        for (let x = -1; x <= Math.max(t.w, w); x++) if ((a[x + dx] === "#") !== (b[x] === "#")) off++;
+      }
+      if (off > max || off > bd) continue;
+      if (off < bd) { bd = off; best = t.c; tie = false; } else if (t.c !== best) tie = true;
+    }
+  }
+  const r = best && !tie ? { c: best, off: bd } : null;
+  if (nearCache.size > 5000) nearCache.clear();
+  nearCache.set(key, r);
+  return r;
+}
 const TLUMA = 230 * 1000;
 const isDot = (d, j) => { const r = d[j], g = d[j + 1], b = d[j + 2];
   return b > 175 && g > 120 && b - r > 60 && g - r > 40 && r < 150; };
@@ -784,6 +856,12 @@ function readTitleAt(img, b, base) {
   const ya = base - 11, yb = base + 5, xa = Math.round((b.x0 + b.x1) / 2) + 4, xb = Math.min(W, b.x1 + 380);
   if (ya < 0 || yb > H) return { text: "", known: 0, total: 0 };
   const on = (x, y) => { const j = (y * W + x) * 4; return 299 * d[j] + 587 * d[j + 1] + 114 * d[j + 2] >= TLUMA; };
+  const keyOf = (s, e) => {                   // "<rows above the baseline>|<shape>" of columns s..e
+    const rows = [];
+    for (let y = ya; y < yb; y++) { let r = ""; for (let c = s; c < e; c++) r += on(c, y) ? "#" : "."; rows.push(r); }
+    const nz = rows.map((r, i) => r.includes("#") ? i : -1).filter(i => i >= 0), last = nz[nz.length - 1];
+    return `${base - ya - last}|${rows.slice(nz[0], last + 1).join("/")}`;
+  };
   const pieces = [];
   for (let x = xa; x < xb;) {
     let col = false;
@@ -791,11 +869,7 @@ function readTitleAt(img, b, base) {
     if (!col) { x++; continue; }
     const s = x;
     for (;;) { let c = false; for (let y = ya; y < yb && !c; y++) c = on(x, y); if (!c || x >= xb) break; x++; }
-    const rows = [];
-    for (let y = ya; y < yb; y++) { let r = ""; for (let c = s; c < x; c++) r += on(c, y) ? "#" : "."; rows.push(r); }
-    const nz = rows.map((r, i) => r.includes("#") ? i : -1).filter(i => i >= 0);
-    const bottom = ya + nz[nz.length - 1];
-    pieces.push({ x0: s, x1: x, key: `${base - bottom}|${rows.slice(nz[0], nz[nz.length - 1] + 1).join("/")}` });
+    pieces.push({ x0: s, x1: x, key: keyOf(s, x) });
     if (pieces.length > 1 && s - pieces[pieces.length - 2].x1 >= 12) { pieces.pop(); break; }  // end of the name
   }
   let text = "", known = 0, total = 0;
@@ -805,8 +879,14 @@ function readTitleAt(img, b, base) {
     const q = pieces[i + 1];
     const pk = q && q.x0 - p.x1 < 5 ? `${p.key}~${q.x0 - p.x1}~${q.key}` : null;
     if (pk && TGLYPHS[pk]) { text += TGLYPHS[pk]; known += 2; total += 2; i++; continue; }
+    // A letter can break in two (K = "l" and "<"): both pieces together, if they look like one letter.
+    if (q && q.x0 - p.x1 <= 1 && !(TGLYPHS[p.key] && TGLYPHS[q.key])) {
+      const both = nearLetter(keyOf(p.x0, q.x1));
+      if (both) { text += both.c; known += 2; total += 2; i++; continue; }
+    }
     total++;
-    if (TGLYPHS[p.key]) { text += TGLYPHS[p.key]; known++; } else text += "?";
+    const c = TGLYPHS[p.key] || (nearLetter(p.key) || {}).c;
+    if (c) { text += c; known++; } else text += "?";
   }
   return { text, known, total };
 }
