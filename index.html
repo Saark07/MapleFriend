@@ -37,6 +37,17 @@ button:disabled{opacity:.4;cursor:default}
 #lvls tr.on td{background:rgba(149,131,255,.16)}
 #lvls td.x{color:var(--sky)} #lvls td.best{font-weight:700;text-decoration:underline;text-underline-offset:3px}
 #lvls tr.few td{opacity:.55}
+#lvls .fill{color:var(--violet);cursor:pointer;margin-left:4px} #lvls .fill:hover{text-decoration:underline}
+#fillDlg{width:380px;max-width:calc(100vw - 32px);box-sizing:border-box;padding:16px 18px;background:#11162b;color:var(--ink);border:1px solid rgba(255,255,255,.18);border-radius:14px;font-size:13px}
+#fillDlg::backdrop{background:rgba(4,7,16,.6)}
+#fillDlg h2{font-size:16px;margin:0 0 4px} #fillDlg .sub{margin:0 0 10px}
+#fillDlg label{display:flex;align-items:center;gap:6px;margin:8px 0} #fillDlg label>span:first-child{width:92px;color:var(--mute)}
+#fillDlg input,#fillDlg select{height:30px;box-sizing:border-box;padding:0 8px;border-radius:9px;border:1px solid rgba(255,255,255,.14);background:#141a30;color:#fff;font:inherit}
+#fillDlg input{width:72px} #fillDlg #fCost{width:110px}
+#fillDlg input:focus,#fillDlg select:focus{outline:none;border-color:var(--mint)}
+#fillList div{display:flex;gap:8px;align-items:center;padding:4px 0;border-bottom:1px solid var(--line)} #fillList span{flex:1}
+#fillList button{min-height:0;padding:2px 8px;font-size:12px}
+#fillDlg .row{justify-content:flex-end;margin-top:12px} #fErr{color:var(--red);min-height:1em;margin-top:6px}
 .pos{color:var(--green);font-weight:600} .neg{color:var(--red);font-weight:600}
 #sessClear,#lvlAll,#bkSave,#bkLoad{min-height:24px;padding:0 10px;font-size:12px;font-weight:500}
 .sess-now{margin-top:8px;padding:8px 11px;border-radius:12px;font-size:13px;background:rgba(108,199,255,.1);border:1px solid rgba(108,199,255,.22);color:#cfe9ff}
@@ -188,6 +199,20 @@ ol{color:var(--mute);padding-left:20px}
       <div class="scroll"><table id="lvls"></table></div>
     </section>
   </div>
+
+  <dialog id="fillDlg" aria-labelledby="fTitle">
+    <h2 id="fTitle"></h2><p class="sub" id="fInfo"></p>
+    <div id="fillList"></div>
+    <form id="fillForm" novalidate>
+      <label><span>What</span><select id="fWhat"></select></label>
+      <label><span>Part of level</span><input id="fPct" inputmode="decimal"> %</label>
+      <label><span>Time</span><input id="fH" inputmode="numeric" placeholder="0"> h <input id="fM" inputmode="numeric" placeholder="0"> min</label>
+      <label><span>Potions</span><input id="fCost" inputmode="numeric" placeholder="unknown"> mesos</label>
+      <p class="sub">Leave time or potions empty if you don't know them.</p>
+    </form>
+    <div id="fErr" role="alert"></div>
+    <div class="row"><button type="button" id="fClose">Close</button><button class="main" type="submit" form="fillForm" id="fAdd">Add</button></div>
+  </dialog>
 
   <details>
     <summary>How to use it, and what to do if it doesn't work</summary>
@@ -2062,9 +2087,64 @@ function levelSpans(sessions, now) {
   return out;
 }
 const spanText = (ms) => { const h = ms / 3600000; return h < 1 ? `${Math.max(1, Math.round(h * 60))} min` : h < 24 ? `${Math.round(h)} h` : `${+(h / 24).toFixed(1)} day${(h / 24).toFixed(1) === "1.0" ? "" : "s"}`; };
+// Parts of a level the page didn't see (party quests, quests), filled in by hand:
+// [{at (when added), lv, what, pct (of the level), mins, cost}]; mins and cost are null when unknown.
+const FILL_KEY = "mf_fills", FILL_KINDS = ["PQ", "Quests", "Training", "Other"];
+function cleanFill(f) {
+  const num = (v, max) => typeof v === "number" && isFinite(v) && v >= 0 && v <= max ? v : null;
+  if (!f || !FILL_KINDS.includes(f.what) || !num(f.at, 1e14) || !num(f.pct, 100) || !Number.isInteger(num(f.lv, 200))) return null;
+  return { at: f.at, lv: f.lv, what: f.what, pct: f.pct, mins: num(f.mins, 1e5), cost: num(f.cost, 1e10) };
+}
+function loadFills() { try { return JSON.parse(localStorage.getItem(FILL_KEY)).map(cleanFill).filter(Boolean); } catch (e) { return []; } }
+function storeFills(l) { try { localStorage.setItem(FILL_KEY, JSON.stringify(l.slice(0, 500))); return true; } catch (e) { return false; } }
+// How much of level L isn't accounted for, in %. reached = how far into the level the player got.
+const gapOf = (tracked, fills, reached) => Math.max(0, reached - tracked - fills.reduce((n, f) => n + f.pct, 0));
+// A level's totals with the filled parts, and an estimate for whatever is still missing at the
+// tracked pace. tracked, costTracked: % of the level; returns {mins, partMins, cost, estMins, estCost}.
+function withFills(v, tracked, costTracked, fills) {
+  const sum = (l, k) => l.reduce((n, f) => n + f[k], 0), timed = fills.filter(f => f.mins !== null), priced = fills.filter(f => f.cost !== null);
+  const mins = v.mins + sum(timed, "mins"), cost = v.cost + sum(priced, "cost");
+  const rest = 100 - tracked - sum(timed, "pct"), costRest = 100 - costTracked - sum(priced, "pct");
+  return { mins, partMins: timed.length < fills.length, cost, anyCost: costTracked > 0 || priced.length > 0, costSeen: 100 - costRest,
+           estMins: tracked >= 5 && rest >= 3 ? mins + v.mins * rest / tracked : null,
+           estCost: costTracked >= 5 && costRest >= 3 ? cost + v.cost * costRest / costTracked : null };
+}
+let fillAt = null;                            // {lv, gap} of the open window
+function openFill(lv, gap) {
+  fillAt = { lv, gap };
+  const mine = loadFills().filter(f => f.lv === lv), open = gap >= 0.5;
+  $("fTitle").textContent = `Level ${lv} → ${lv + 1}: fill in the gap`;
+  $("fInfo").textContent = open ? `${gap.toFixed(1)}% of the level wasn't seen by this page.` : "The whole level is accounted for.";
+  $("fillList").innerHTML = mine.map(f => `<div><span>${f.what} · ${+f.pct.toFixed(1)}% · ${f.mins === null ? "time unknown" : dur(f.mins)} · ${f.cost === null ? "potions unknown" : fmt(f.cost) + " potions"}</span><button type="button" data-f="${f.at}" aria-label="Remove ${f.what}">Remove</button></div>`).join("");
+  $("fWhat").innerHTML = FILL_KINDS.map(k => `<option>${k}</option>`).join("");
+  $("fPct").value = +gap.toFixed(1); $("fH").value = $("fM").value = $("fCost").value = ""; $("fErr").textContent = "";
+  $("fillForm").hidden = $("fAdd").hidden = !open;
+  if (!$("fillDlg").open) $("fillDlg").showModal();
+}
+function fillsChanged(lv) { const live = lastLive; renderLevels(live); return +(document.querySelector(`#lvls [data-fill="${lv}"]`) || { dataset: { gap: 0 } }).dataset.gap; }
+$("fillForm").onsubmit = (e) => {
+  e.preventDefault();
+  const read = (id) => { const s = $(id).value.trim().replace(/,/g, ""); return s === "" ? null : /^\d+(\.\d+)?$/.test(s) ? +s : NaN; };
+  const pct = read("fPct"), h = read("fH"), m = read("fM"), cost = read("fCost"), { lv, gap } = fillAt;
+  const err = !(pct > 0) ? "Type how much of the level it was, in %." : pct > gap + 0.06 ? `Only ${gap.toFixed(1)}% is missing.`
+    : [h, m, cost].some(Number.isNaN) ? "Time and potions must be plain numbers." : "";
+  if (err) { $("fErr").textContent = err; return; }
+  const f = cleanFill({ at: Date.now(), lv, what: $("fWhat").value, pct, mins: h === null && m === null ? null : (h || 0) * 60 + (m || 0), cost });
+  if (!f || !storeFills([...loadFills(), f])) { $("fErr").textContent = f ? "The browser has no room to save this." : "These numbers are too big."; return; }
+  const left = fillsChanged(lv);
+  if (left >= 3) openFill(lv, left); else $("fillDlg").close();   // more to fill: stay open
+};
+$("fillList").onclick = (e) => {
+  const b = e.target.closest("button[data-f]"); if (!b) return;
+  storeFills(loadFills().filter(f => f.at !== +b.dataset.f));
+  openFill(fillAt.lv, fillsChanged(fillAt.lv));
+};
+$("fClose").onclick = () => $("fillDlg").close();
 let allLevels = false, lastLive = null, sumTab = "levels";
 $("lvlAll").onclick = () => { allLevels = !allLevels; renderLevels(lastLive); };
 $("lvls").onclick = (e) => {
+  const g = e.target.closest("button[data-fill]");
+  if (g) { openFill(+g.dataset.fill, +g.dataset.gap); return; }
   const b = e.target.closest("button[data-l],button[data-m]"); if (!b) return;
   const p = b.dataset.l ? { lv: +b.dataset.l } : { map: b.dataset.m, party: +b.dataset.p };
   pick = pick && JSON.stringify(pick) === JSON.stringify(p) ? null : p;
@@ -2106,7 +2186,7 @@ function renderLevels(live) {                 // live: the running session, not 
     const all = [...(live ? [live] : []), ...loadSessions()];
     $("lvlCard").hidden = !all.length; renderMaps(all); return;
   }
-  $("sumHint").textContent = "Took: real time from level-up to level-up. Time: fighting only. Click a level to see its sessions.";
+  $("sumHint").textContent = "Took: real time from level-up to level-up. Time: fighting only. Click a level for its sessions, or + fill for a part this page missed (PQ, quests).";
   const by = new Map(), sessions = [...(live ? [live] : []), ...loadSessions()], spans = levelSpans(sessions, Date.now());
   const day = (x) => new Date(x).toLocaleString("en-GB", { day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" });
   for (const s of sessions) for (const q of levelParts(s)) {
@@ -2117,20 +2197,29 @@ function renderLevels(live) {                 // live: the running session, not 
     if (q.cost != null && q.mesos != null) { v.net += q.mesos - q.cost; v.netExp += Math.max(0, q.exp); }
     by.set(q.lv, v);
   }
+  // A level or two without any session, between levels that have some, can be filled in by hand too.
+  const seenLvs = [...by.keys()].sort((a, b) => a - b), fills = loadFills();
+  seenLvs.forEach((L, i) => { if (i && L - seenLvs[i - 1] <= 3) for (let k = seenLvs[i - 1] + 1; k < L; k++)
+    by.set(k, { mins: 0, exp: 0, cost: 0, costExp: 0, mesos: 0, anyMesos: false, net: 0, netExp: 0 }); });
   const lvs = [...by.keys()].sort((a, b) => b - a);
   $("lvlCard").hidden = !lvs.length;
   $("lvlAll").hidden = lvs.length <= 3; $("lvlAll").textContent = allLevels ? "Last 3" : `All ${lvs.length} levels`;
-  $("lvls").innerHTML = "<tr><th>Level</th><th title=\"Real time from reaching this level to reaching the next one, breaks and nights included\">Took</th><th title=\"Fighting time only\">Time</th><th>Potions</th><th>Mesos picked up</th><th title=\"Mesos picked up minus potions used\">Net</th><th title=\"How much of the level this page saw. The rest was played without it.\">Tracked</th><th title=\"Estimate: the time and potions of the tracked part, stretched to 100% of the level\">Est. for 100%</th></tr>" + lvs.slice(0, allLevels ? lvs.length : 3).map((L, i) => {
+  $("lvls").innerHTML = "<tr><th>Level</th><th title=\"Real time from reaching this level to reaching the next one, breaks and nights included\">Took</th><th title=\"Fighting time, plus the time you filled in\">Time</th><th>Potions</th><th>Mesos picked up</th><th title=\"Mesos picked up minus potions used, in the tracked sessions only\">Net</th><th title=\"How much of the level this page saw. The rest (party quests, quests) can be filled in by hand.\">Tracked</th><th title=\"Estimate for the whole level: what is known, and the missing part at the pace of the tracked part\">Est. for 100%</th></tr>" + lvs.slice(0, allLevels ? lvs.length : 3).map((L, i) => {
     const v = by.get(L), sp = spans.get(L), need = EXP_TABLE[L], cov = Math.min(1, v.exp / need), costCov = Math.min(1, v.costExp / need);
-    const partCost = v.costExp < v.exp * 0.97;   // potions weren't tracked in some of the sessions
-    const cost = !v.costExp ? "—" : fmt(Math.round(v.cost)) + (partCost ? "+" : "");
-    const est = [cov >= 0.05 && cov < 0.97 ? `≈ ${dur(v.mins / cov)}` : "", costCov >= 0.05 && costCov < 0.97 ? `≈ ${fmt(Math.round(v.cost / costCov))} potions` : ""].filter(Boolean).join(" · ");
+    const mine = fills.filter(f => f.lv === L), F = withFills(v, cov * 100, costCov * 100, mine);
+    const lastS = sessions.find(s => s.lv1 === L), gap = gapOf(cov * 100, mine, i ? 100 : lastS ? lastS.p1 : 0);
+    // Potions weren't tracked in some of the sessions, or are unknown in a filled part.
+    const partCost = v.costExp < v.exp * 0.97 || mine.some(f => f.cost === null);
+    const cost = !F.anyCost ? "—" : fmt(Math.round(F.cost)) + (partCost ? "+" : "");
+    const est = [F.estMins ? `≈ ${dur(F.estMins)}` : "", F.estCost ? `≈ ${fmt(Math.round(F.estCost))} potions` : ""].filter(Boolean).join(" · ");
+    const kinds = [...new Set(mine.map(f => f.what))].map(k => ` + ${Math.round(mine.filter(f => f.what === k).reduce((n, f) => n + f.pct, 0))}% ${k}`).join("");
+    const fill = gap >= 3 || mine.length ? `<button class="lnk fill" data-fill="${L}" data-gap="${gap.toFixed(2)}" title="Fill in what this page didn't see: party quests, quests">${kinds}${gap >= 3 ? ` + fill ${Math.round(gap)}%` : ""}</button>` : "";
     return `<tr${pick && pick.lv === L ? ' class="on"' : ""}><td class="l"><button class="lnk" data-l="${L}" title="Show this level's sessions">${L} → ${L + 1}</button></td>` +
-      `<td title="${day(sp.from)} → ${i ? day(sp.to) : "now"} · played on ${sp.days} day${sp.days === 1 ? "" : "s"}${sp.sure ? "" : " · at least: a level-up wasn't seen by this page"}">${spanText(sp.to - sp.from)}${sp.sure ? "" : "+"}</td><td>${dur(v.mins)}</td>` +
-      `<td class="m"${partCost && v.costExp ? ` title="Potions were tracked for ${Math.round(costCov * 100)}% of the level only"` : ""}>${cost}</td>` +
+      (!sp ? "<td>—</td>" : `<td title="${day(sp.from)} → ${i ? day(sp.to) : "now"} · played on ${sp.days} day${sp.days === 1 ? "" : "s"}${sp.sure ? "" : " · at least: a level-up wasn't seen by this page"}">${spanText(sp.to - sp.from)}${sp.sure ? "" : "+"}</td>`) + `<td>${F.mins ? dur(F.mins) + (F.partMins ? "+" : "") : "—"}</td>` +
+      `<td class="m"${partCost && F.anyCost ? ` title="Potions are known for ${Math.round(F.costSeen)}% of the level only"` : ""}>${cost}</td>` +
       `<td>${v.anyMesos ? fmt(Math.round(v.mesos)) : "—"}</td>` +
       `<td${v.netExp && v.netExp < v.exp * 0.97 ? ` title="Only from the sessions where both mesos and potions were read"` : ""}>${netHtml(v.netExp ? v.net : null)}</td>` +
-      `<td>${cov >= 0.97 ? "100%" : Math.round(cov * 100) + "%"}${i ? "" : " · now"}</td><td class="e">${est || "—"}</td></tr>`;
+      `<td>${cov >= 0.97 ? "100%" : Math.round(cov * 100) + "%"}${fill}${i ? "" : " · now"}</td><td class="e">${est || "—"}</td></tr>`;
   }).join("");
 }
 function showSessionNow(now) {                // the running session, averaged over all of it
@@ -2161,12 +2250,12 @@ document.addEventListener("mouseover", (e) => {
 });
 document.documentElement.addEventListener("mouseleave", () => { potPop.hidden = true; });
 window.addEventListener("scroll", (e) => { if (e.target !== potPop) potPop.hidden = true; }, { passive: true, capture: true });
-$("sessClear").onclick = () => { if (confirm("Delete all saved sessions? The levels and maps summaries are made from them, so they are deleted too.")) { localStorage.removeItem(SESS_KEY); pick = null; renderSessions(); } };
+$("sessClear").onclick = () => { if (confirm("Delete all saved sessions? The levels and maps summaries are made from them, so they are deleted too, with what you filled in by hand.")) { localStorage.removeItem(SESS_KEY); localStorage.removeItem(FILL_KEY); pick = null; renderSessions(); } };
 // Backup: everything this page learned, in one file. Restoring only adds: a session already here
 // (same start time) stays as it is. The file is checked field by field, since it may be anyone's.
 $("bkSave").onclick = () => {
   let sigs = {}; try { sigs = JSON.parse(localStorage.getItem(MAPS_KEY)) || {}; } catch (e) {}
-  const data = { app: "MapleFriend", v: 1, saved: new Date().toISOString(), sessions: loadSessions(), maps: sigs, mapSamples: mapSamples(), icons: iconNames() };
+  const data = { app: "MapleFriend", v: 1, saved: new Date().toISOString(), sessions: loadSessions(), fills: loadFills(), maps: sigs, mapSamples: mapSamples(), icons: iconNames() };
   const a = document.createElement("a"), d = new Date();
   a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: "application/json" }));
   a.download = `maplefriend-backup-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}.json`;
@@ -2196,6 +2285,10 @@ function restoreBackup(text) {                // returns what to tell the user
   for (const s of d.sessions.map(cleanSession)) if (s && !at.has(s.at)) { at.add(s.at); add.push(s); }
   if (add.length && !storeSessions([...have, ...add].sort((a, b) => b.at - a.at))) return "The browser has no room for these sessions. Nothing was changed.";
   const put = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+  if (Array.isArray(d.fills)) {
+    const mine = loadFills(), have = new Set(mine.map(f => f.at));
+    storeFills([...mine, ...d.fills.map(cleanFill).filter(f => f && !have.has(f.at))]);
+  }
   if (d.maps && typeof d.maps === "object") {
     let mine = {}; try { mine = JSON.parse(localStorage.getItem(MAPS_KEY)) || {}; } catch (e) {}
     put(MAPS_KEY, { ...Object.fromEntries(Object.entries(d.maps).filter(([, v]) => typeof v === "string")), ...mine });
