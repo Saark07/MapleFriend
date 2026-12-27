@@ -1437,7 +1437,7 @@ async function tick() {
   if (moved) { lastMove = now; MS.gained += MS.pending; MS.pending = 0; commitGot(); }
   T.offer(r, now);
   if (T.levels > T.marks.length) {
-    T.marks.push({ lv: r.level - 1, mins: (now - T.start) / 60000, exp: T.gained - r.value,
+    T.marks.push({ lv: r.level - 1, at: now, mins: (now - T.start) / 60000, exp: T.gained - r.value,
                    cost: potCost(usedItems()), mesos: MS.start !== null ? MS.gained : null });
   }
   T.mark(now);
@@ -2036,6 +2036,32 @@ function levelParts(s) {
   const part = (v, g) => v == null ? null : v * g.exp / sum;
   return segs.map(g => ({ lv: g.lv, exp: g.exp, mins: part(s.mins, g), cost: part(cost, g), mesos: part(s.mesos, g) }));
 }
+// Real time (calendar, not fighting time) each level took: Map level -> {from, to, sure, days}.
+// from = reached the level, to = reached the next one (now, for the level still being played). When
+// one of them happened while the page wasn't watching, the span covers what was seen and sure is false.
+// days = on how many different dates it was played.
+function levelSpans(sessions, now) {
+  const by = new Map(), get = (L) => by.get(L) || by.set(L, { up: null, end: null, first: Infinity, last: 0, dates: new Set() }).get(L);
+  for (const s of sessions) {
+    let a = s.at, mins = 0;
+    levelParts(s).forEach((q, i, all) => {
+      mins += q.mins;
+      const m = s.marks && s.marks[i], b = m && m.at || s.at + mins * 60000;   // older sessions: about then
+      const v = get(q.lv);
+      v.first = Math.min(v.first, a); v.last = Math.max(v.last, b);
+      if (q.exp > 0) for (const x of [a, b]) v.dates.add(new Date(x).toDateString());
+      if (i < all.length - 1) { v.end = b; get(all[i + 1].lv).up = b; }
+      a = b;
+    });
+  }
+  const top = Math.max(...by.keys()), out = new Map();
+  for (const [L, v] of by) {
+    const from = v.up || v.first, to = L === top ? now : v.end || v.last;
+    out.set(L, { from, to: Math.max(from, to), sure: v.up !== null && (L === top || v.end !== null), days: v.dates.size });
+  }
+  return out;
+}
+const spanText = (ms) => { const h = ms / 3600000; return h < 1 ? `${Math.max(1, Math.round(h * 60))} min` : h < 24 ? `${Math.round(h)} h` : `${+(h / 24).toFixed(1)} day${(h / 24).toFixed(1) === "1.0" ? "" : "s"}`; };
 let allLevels = false, lastLive = null, sumTab = "levels";
 $("lvlAll").onclick = () => { allLevels = !allLevels; renderLevels(lastLive); };
 $("lvls").onclick = (e) => {
@@ -2080,9 +2106,10 @@ function renderLevels(live) {                 // live: the running session, not 
     const all = [...(live ? [live] : []), ...loadSessions()];
     $("lvlCard").hidden = !all.length; renderMaps(all); return;
   }
-  $("sumHint").textContent = "Fighting time, from all saved sessions. Click a level to see its sessions.";
-  const by = new Map();
-  for (const s of [...(live ? [live] : []), ...loadSessions()]) for (const q of levelParts(s)) {
+  $("sumHint").textContent = "Took: real time from level-up to level-up. Time: fighting only. Click a level to see its sessions.";
+  const by = new Map(), sessions = [...(live ? [live] : []), ...loadSessions()], spans = levelSpans(sessions, Date.now());
+  const day = (x) => new Date(x).toLocaleString("en-GB", { day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" });
+  for (const s of sessions) for (const q of levelParts(s)) {
     const v = by.get(q.lv) || { mins: 0, exp: 0, cost: 0, costExp: 0, mesos: 0, anyMesos: false, net: 0, netExp: 0 };
     v.mins += q.mins; v.exp += Math.max(0, q.exp);
     if (q.cost != null) { v.cost += q.cost; v.costExp += Math.max(0, q.exp); }
@@ -2093,12 +2120,13 @@ function renderLevels(live) {                 // live: the running session, not 
   const lvs = [...by.keys()].sort((a, b) => b - a);
   $("lvlCard").hidden = !lvs.length;
   $("lvlAll").hidden = lvs.length <= 3; $("lvlAll").textContent = allLevels ? "Last 3" : `All ${lvs.length} levels`;
-  $("lvls").innerHTML = "<tr><th>Level</th><th>Time</th><th>Potions</th><th>Mesos picked up</th><th title=\"Mesos picked up minus potions used\">Net</th><th title=\"How much of the level this page saw. The rest was played without it.\">Tracked</th><th title=\"Estimate: the time and potions of the tracked part, stretched to 100% of the level\">Est. for 100%</th></tr>" + lvs.slice(0, allLevels ? lvs.length : 3).map((L, i) => {
-    const v = by.get(L), need = EXP_TABLE[L], cov = Math.min(1, v.exp / need), costCov = Math.min(1, v.costExp / need);
+  $("lvls").innerHTML = "<tr><th>Level</th><th title=\"Real time from reaching this level to reaching the next one, breaks and nights included\">Took</th><th title=\"Fighting time only\">Time</th><th>Potions</th><th>Mesos picked up</th><th title=\"Mesos picked up minus potions used\">Net</th><th title=\"How much of the level this page saw. The rest was played without it.\">Tracked</th><th title=\"Estimate: the time and potions of the tracked part, stretched to 100% of the level\">Est. for 100%</th></tr>" + lvs.slice(0, allLevels ? lvs.length : 3).map((L, i) => {
+    const v = by.get(L), sp = spans.get(L), need = EXP_TABLE[L], cov = Math.min(1, v.exp / need), costCov = Math.min(1, v.costExp / need);
     const partCost = v.costExp < v.exp * 0.97;   // potions weren't tracked in some of the sessions
     const cost = !v.costExp ? "—" : fmt(Math.round(v.cost)) + (partCost ? "+" : "");
     const est = [cov >= 0.05 && cov < 0.97 ? `≈ ${dur(v.mins / cov)}` : "", costCov >= 0.05 && costCov < 0.97 ? `≈ ${fmt(Math.round(v.cost / costCov))} potions` : ""].filter(Boolean).join(" · ");
-    return `<tr${pick && pick.lv === L ? ' class="on"' : ""}><td class="l"><button class="lnk" data-l="${L}" title="Show this level's sessions">${L} → ${L + 1}</button></td><td>${dur(v.mins)}</td>` +
+    return `<tr${pick && pick.lv === L ? ' class="on"' : ""}><td class="l"><button class="lnk" data-l="${L}" title="Show this level's sessions">${L} → ${L + 1}</button></td>` +
+      `<td title="${day(sp.from)} → ${i ? day(sp.to) : "now"} · played on ${sp.days} day${sp.days === 1 ? "" : "s"}${sp.sure ? "" : " · at least: a level-up wasn't seen by this page"}">${spanText(sp.to - sp.from)}${sp.sure ? "" : "+"}</td><td>${dur(v.mins)}</td>` +
       `<td class="m"${partCost && v.costExp ? ` title="Potions were tracked for ${Math.round(costCov * 100)}% of the level only"` : ""}>${cost}</td>` +
       `<td>${v.anyMesos ? fmt(Math.round(v.mesos)) : "—"}</td>` +
       `<td${v.netExp && v.netExp < v.exp * 0.97 ? ` title="Only from the sessions where both mesos and potions were read"` : ""}>${netHtml(v.netExp ? v.net : null)}</td>` +
@@ -2155,7 +2183,7 @@ function cleanSession(s) {
     icon: typeof u.icon === "string" && /^data:image\/(png|gif);base64,[A-Za-z0-9+\/=]*$/.test(u.icon) ? u.icon : undefined }));
   if (typeof s.inv === "boolean") o.inv = s.inv;
   if (Array.isArray(s.marks)) {
-    const m = s.marks.map(x => x && { lv: num(x.lv), mins: num(x.mins), exp: num(x.exp), cost: num(x.cost), mesos: num(x.mesos) });
+    const m = s.marks.map(x => x && { lv: num(x.lv), at: num(x.at) || undefined, mins: num(x.mins), exp: num(x.exp), cost: num(x.cost), mesos: num(x.mesos) });
     if (m.length && m.every(x => x && x.lv !== null && x.mins !== null && x.exp !== null)) o.marks = m;
   }
   if (!o.map && s.title && typeof s.title.sig === "string" && Array.isArray(s.title.words)) o.title = s.title;   // a map not named yet
