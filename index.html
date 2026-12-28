@@ -1321,35 +1321,163 @@ async function frame() {
 // all the fixed sizes and character shapes hold again. Shrinking "nearest" undoes a blocky stretch
 // exactly; a smooth (blurry) stretch can't be undone exactly, so `smooth` shrinking is tried too
 // and characters are matched loosely (fuzzyGlyphs).
-let scale = null;                             // {sx, sy, smooth}, or null = drawn 1:1
+// Best of all is "inv": a smooth stretch is a known sum of neighbouring pixels, so the original
+// pixels can be solved for (unstretch). That needs the exact size and place of the game's picture,
+// e.g. 1366x768 stretched to 1920x1080 in the middle of a 1920x1200 screen, with black bars.
+let scale = null;                             // {sx, sy, ox, oy, W, H, mode, fuzzy}, or null = drawn 1:1
+let lastScale = null;                         // the last scale that worked: tried first in the next search
 let search = null;                            // scale search in progress: {list, i}
+let phasesDone = false;                       // the long part of the search runs once per Share
 const raw = document.createElement("canvas"), rctx = raw.getContext("2d", { willReadFrequently: true });
-function scaleCandidates(w, h) {
-  const out = [{ sx: 1, sy: 1 }];
+const GAME_SIZES = [[1366, 768], [1024, 768], [1280, 720], [800, 600], [1600, 900], [1920, 1080], [1280, 960], [1280, 1024]];
+// Every way to shrink a w x h picture back that is worth a try, best first.
+// ox, oy = where the game's picture starts; W x H = its size when shrunk back.
+function scaleJobs(w, h, phases) {
+  const jobs = [{ sx: 1, sy: 1, ox: 0, oy: 0, W: w, H: h, mode: "near", fuzzy: false }];
+  if (lastScale && lastScale.w === w && lastScale.h === h) jobs.unshift(lastScale);
+  // The whole game stretched evenly to the screen, centred, with black bars where the shape differs.
+  for (const [gw, gh] of GAME_SIZES) {
+    const s = Math.min(w / gw, h / gh);
+    if (s < 1.05 || s > 3.2) continue;
+    // 1366x768 at 1920 wide is 1079.5 high: the game may round either way, and one pixel matters
+    for (const dw of new Set([Math.round(gw * s), Math.floor(gw * s + 0.01), Math.ceil(gw * s - 0.01)]))
+      for (const dh of new Set([Math.ceil(gh * s - 0.01), Math.floor(gh * s + 0.01)])) {
+        const c = { sx: dw / gw, sy: dh / gh, ox: (w - dw) >> 1, oy: (h - dh) >> 1, W: gw, H: gh, fuzzy: false, bars: true };
+        jobs.push({ ...c, mode: "inv" }, { ...c, mode: "near" });
+      }
+  }
+  // Stretched unevenly to fill the screen.
+  for (const [gw, gh] of GAME_SIZES)
+    if (w / gw >= 1.05 && h / gh >= 1.05 && w / gw <= 3.2 && h / gh <= 3.2 && Math.abs(w / gw - h / gh) > 0.004)
+      jobs.push({ sx: w / gw, sy: h / gh, ox: 0, oy: 0, W: gw, H: gh, mode: "inv", fuzzy: false });
+  // Looser tries, for a place that isn't known exactly.
+  const seen = [[1, 1]];
   const add = (sx, sy) => {
     if (sx < 1.05 || sy < 1.05 || sx > 3.2 || sy > 3.2) return;
-    if (!out.some(c => Math.abs(c.sx - sx) < 0.004 && Math.abs(c.sy - sy) < 0.004)) out.push({ sx, sy });
+    if (seen.some(c => Math.abs(c[0] - sx) < 0.004 && Math.abs(c[1] - sy) < 0.004)) return;
+    seen.push([sx, sy]);
+    const c = { sx, sy, ox: 0, oy: 0, W: Math.round(w / sx), H: Math.round(h / sy), fuzzy: true };
+    jobs.push({ ...c, mode: "near" }, { ...c, mode: "smooth" });
   };
-  // Exact when the shared picture is the game stretched from a common game size (also unevenly).
-  for (const [gw, gh] of [[1024, 768], [1280, 720], [1366, 768], [800, 600], [1600, 900], [1920, 1080], [1280, 960], [1280, 1024]]) {
-    add(h / gh, h / gh); add(w / gw, h / gh);
-  }
+  for (const [gw, gh] of GAME_SIZES) { add(h / gh, h / gh); add(w / gw, h / gh); }
   for (const s of [1.25, 1.5, 1.75, 2, 2.25, 2.5, 3]) add(s, s);          // Windows display scaling
   for (const H of [720, 768, 900, 1080, 1200, 1440, 1600, 2160])            // stretched to a screen
     for (const g of [600, 720, 768, 1080]) add(H / g, H / g);
+  // A cropped screenshot, or a window with a frame: a usual stretch that starts anywhere. Only where
+  // between two pixels it starts matters, and the status bar is in the bottom part.
+  if (phases) for (const s of [1920 / 1366, 1.5, 1.25, 2560 / 1366, 1080 / 720, 1440 / 1080, 1200 / 1024, 900 / 768, 1.75, 2]) {
+    const n = Math.ceil(s / 0.25), cutY = Math.max(0, Math.floor(h * 0.7));
+    for (let a = 0; a < n; a++) for (let b = 0; b < n; b++) {
+      const ox = a * s / n, oy = b * s / n;
+      jobs.push({ sx: s, sy: s, ox, oy, W: Math.floor((w - ox) / s), H: Math.floor((h - oy) / s), mode: "inv", fuzzy: false, from: Math.floor(cutY / s) });
+    }
+  }
+  return jobs;
+}
+// One axis of a smooth (bilinear) stretch: each of the N stretched pixels is a mix of original
+// pixels i and i + 1 (weights 1 - w and w). Solving for the n originals by least squares gives a
+// three-diagonal system; its elimination factors are the same for every line.
+function stretchAxis(n, s, o, N) {
+  const LAM = 0.02;                           // keeps the noise of the shared video from growing
+  const i0 = new Int32Array(N).fill(-1), w1 = new Float32Array(N), D = new Float32Array(n).fill(LAM), E = new Float32Array(n);
+  for (let j = 0; j < N; j++) {
+    const u = (j + 0.5 - o) / s - 0.5;
+    if (u < -0.5 || u > n - 0.5) continue;    // a black bar
+    const c = Math.max(0, Math.min(n - 1, u)), a = Math.min(n - 2, Math.floor(c)), w = c - a;
+    i0[j] = a; w1[j] = w;
+    D[a] += (1 - w) * (1 - w); D[a + 1] += w * w; E[a] += w * (1 - w);
+  }
+  const m = new Float32Array(n), c = new Float32Array(n);
+  for (let i = 0; i < n; i++) { m[i] = 1 / (D[i] - (i ? E[i - 1] * c[i - 1] : 0)); c[i] = E[i] * m[i]; }
+  return { n, i0, w1, E, m, c };
+}
+// `t` holds n rows of R numbers: solve every column at once.
+function solveAxis(A, t, R) {
+  for (let i = 0; i < A.n; i++) {
+    const m = A.m[i], e = i ? A.E[i - 1] : 0, r = i * R, p = r - R;
+    if (i) for (let x = 0; x < R; x++) t[r + x] = (t[r + x] - e * t[p + x]) * m;
+    else for (let x = 0; x < R; x++) t[x] *= m;
+  }
+  for (let i = A.n - 2; i >= 0; i--) {
+    const c = A.c[i], r = i * R, q = r + R;
+    for (let x = 0; x < R; x++) t[r + x] -= c * t[q + x];
+  }
+}
+let unBuf = new Float32Array(0), unAxes = { key: "" };
+// The original W x H pixels of a picture that was stretched smoothly by c.
+function unstretch(img, c, W, H) {
+  const w = img.width, h = img.height, d = img.data, R = w * 3;
+  const key = [w, h, W, H, c.sx, c.sy, c.ox, c.oy].join();
+  if (unAxes.key !== key) unAxes = { key, X: stretchAxis(W, c.sx, c.ox, w), Y: stretchAxis(H, c.sy, c.oy, h) };
+  const { X, Y } = unAxes;
+  if (unBuf.length < H * R) unBuf = new Float32Array(H * R);
+  const t = unBuf; t.fill(0, 0, H * R);
+  for (let j = 0; j < h; j++) {
+    if (Y.i0[j] < 0) continue;
+    const a = Y.i0[j] * R, b = a + R, v = Y.w1[j], u = 1 - v;
+    for (let x = 0, k = j * w * 4; x < R; x += 3, k += 4) {
+      const p = d[k], q = d[k + 1], r = d[k + 2];
+      t[a + x] += u * p; t[a + x + 1] += u * q; t[a + x + 2] += u * r;
+      t[b + x] += v * p; t[b + x + 1] += v * q; t[b + x + 2] += v * r;
+    }
+  }
+  solveAxis(Y, t, R);
+  const out = new ImageData(W, H), o = out.data, l = new Float32Array(W * 3);
+  for (let y = 0; y < H; y++) {
+    l.fill(0);
+    for (let j = 0, k = y * R; j < w; j++, k += 3) {
+      if (X.i0[j] < 0) continue;
+      const a = X.i0[j] * 3, v = X.w1[j], u = 1 - v, p = t[k], q = t[k + 1], r = t[k + 2];
+      l[a] += u * p; l[a + 1] += u * q; l[a + 2] += u * r;
+      l[a + 3] += v * p; l[a + 4] += v * q; l[a + 5] += v * r;
+    }
+    solveAxis(X, l, 3);
+    for (let x = 0, k = y * W * 4; x < W * 3; x += 3, k += 4) { o[k] = l[x]; o[k + 1] = l[x + 1]; o[k + 2] = l[x + 2]; o[k + 3] = 255; }
+  }
   return out;
 }
-// Shrink `src` (w x h) by candidate c into the work canvas and look for the EXP text there.
+// Is the part of the raw picture outside the game (by c) really black bars?
+function barsDark(w, h, c) {
+  const x1 = c.ox + c.W * c.sx, y1 = c.oy + c.H * c.sy;
+  let dark = 0, n = 0;
+  const look = (x, y, ww, hh) => {
+    if (ww < 3 || hh < 3) return;
+    const d = rctx.getImageData(x, y, ww, hh).data;
+    for (let j = 0; j < d.length; j += 4 * 7) { n++; if (Math.max(d[j], d[j + 1], d[j + 2]) < 24) dark++; }
+  };
+  look(0, 0, w, c.oy - 1); look(0, Math.ceil(y1) + 1, w, Math.floor(h - y1 - 1));
+  look(0, 0, c.ox - 1, h); look(Math.ceil(x1) + 1, 0, Math.floor(w - x1 - 1), h);
+  return !n || dark > 0.8 * n;
+}
+// Draw `src` (w x h), shrunk back by c, into the work canvas.
+function drawShrunk(src, w, h, c) {
+  if (canvas.width !== c.W || canvas.height !== c.H) { canvas.width = c.W; canvas.height = c.H; }
+  if (c.mode === "inv") {
+    if (src !== raw) {
+      if (raw.width !== w || raw.height !== h) { raw.width = w; raw.height = h; }
+      rctx.drawImage(src, 0, 0, w, h);
+    }
+    ctx.putImageData(unstretch(rctx.getImageData(0, 0, w, h), c, c.W, c.H), 0, 0);
+    return;
+  }
+  ctx.imageSmoothingEnabled = c.mode === "smooth"; ctx.imageSmoothingQuality = "high";
+  if (c.ox || c.oy) ctx.drawImage(src, c.ox, c.oy, c.W * c.sx, c.H * c.sy, 0, 0, c.W, c.H);
+  else ctx.drawImage(src, 0, 0, c.W, c.H);
+}
+// Shrink `src` (w x h) back by candidate c and look for the EXP text there.
 // A find counts only if the EXP text then reads properly (number, % and bar agree on a level).
-function tryScale(src, w, h, c, smooth) {
-  const W = Math.round(w / c.sx), H = Math.round(h / c.sy);
-  if (W < 400 || H < 150) return null;
-  canvas.width = W; canvas.height = H;
-  ctx.imageSmoothingEnabled = smooth; ctx.imageSmoothingQuality = "high";
-  ctx.drawImage(src, 0, 0, W, H);
-  fuzzyGlyphs = c.sx !== 1 || c.sy !== 1;
-  const a = locate(ctx.getImageData(0, 0, W, H));
-  if (!a || a.cx + 36 < 0 || a.textTop < 4 || a.cx + 206 > W || a.textTop + 20 > H) return null;
+function tryScale(src, w, h, c) {
+  if (c.W < 400 || c.H < 150) return null;
+  fuzzyGlyphs = c.fuzzy;
+  if (src !== raw && (c.from || c.bars)) { raw.width = w; raw.height = h; rctx.drawImage(src, 0, 0, w, h); }
+  if (c.bars && !barsDark(w, h, c)) return null;
+  if (c.from) {                               // quick look at the bottom part only
+    const y0 = Math.floor(c.oy + c.from * c.sy), part = { ...c, oy: c.oy + c.from * c.sy - y0 };
+    if (!locate(unstretch(rctx.getImageData(0, y0, w, h - y0), part, c.W, c.H - c.from))) return null;
+  }
+  drawShrunk(src, w, h, c);
+  const a = locate(ctx.getImageData(0, 0, c.W, c.H));
+  if (!a || a.cx + 36 < 0 || a.textTop < 4 || a.cx + 206 > c.W || a.textTop + 20 > c.H) return null;
   const r = readAt(ctx.getImageData(a.cx + 36, a.textTop - 4, 170, 24), a);
   return r.value != null && Math.abs(r.pct - r.fill) <= 4 && levelOf(r.value, r.pct) ? { a, r } : null;
 }
@@ -1357,21 +1485,21 @@ const NOT_FOUND = "Can't find the EXP bar in the shared picture. Check that the 
   "If Windows display scaling is above 100%, it can blur the game too much to read: right-click the game's .exe → Properties → Compatibility → " +
   "Change high DPI settings → tick \"Override high DPI scaling\" → Application. Trying again every 10 s.";
 function stepSearch() {
-  const t0 = performance.now(), n = search.list.length * 2;
+  const t0 = performance.now(), n = search.list.length;
   while (search.i < n && performance.now() - t0 < 250) {
-    const c = search.list[search.i >> 1], smooth = (search.i & 1) === 1;
-    search.i++;
-    if (c.sx === 1 && c.sy === 1 && smooth) continue;
-    const hit = tryScale(raw, raw.width, raw.height, c, smooth);
+    const c = search.list[search.i++];
+    const hit = tryScale(raw, raw.width, raw.height, c);
     if (hit) {
-      scale = c.sx === 1 && c.sy === 1 ? null : { sx: c.sx, sy: c.sy, smooth };
+      scale = c.sx === 1 && c.sy === 1 ? null : { ...c, from: 0, w: raw.width, h: raw.height };
+      if (scale) lastScale = scale;
       anchor = hit.a; search = null; fails = 0; mesoAt = null; nextMesoScan = 0; lastHud = 0;
-      fuzzyGlyphs = !!scale;
+      fuzzyGlyphs = !!scale && scale.fuzzy;
       status(scale ? `Found the EXP bar: the game is drawn at ${Math.round(c.sy * 100)}% size, reading it shrunk back.` : "Found the EXP bar.");
       return;
     }
   }
   if (search.i >= n) {
+    phasesDone = true;
     search = null; scale = null; fuzzyGlyphs = false; nextLocate = Date.now() + 10000;
     hud.hidden = false; hctx.drawImage(raw, 0, 0, raw.width, raw.height, 0, 0, 170, 24);
     status(NOT_FOUND, true);
@@ -1390,10 +1518,9 @@ async function tick() {
     stepSearch();
     return;
   }
-  const fw = scale ? Math.round(rw / scale.sx) : rw, fh = scale ? Math.round(rh / scale.sy) : rh;
-  if (canvas.width !== fw || canvas.height !== fh) { canvas.width = fw; canvas.height = fh; }
-  ctx.imageSmoothingEnabled = !!(scale && scale.smooth); ctx.imageSmoothingQuality = "high";
-  ctx.drawImage(f, 0, 0, fw, fh);
+  if (scale && (scale.w !== rw || scale.h !== rh)) { scale = null; fuzzyGlyphs = false; anchor = null; nextLocate = 0; }   // resized
+  const fw = scale ? scale.W : rw, fh = scale ? scale.H : rh;
+  drawShrunk(f, rw, rh, scale || { ox: 0, oy: 0, W: rw, H: rh, mode: "near" });
   if (f.close) f.close();                     // free the VideoFrame / ImageBitmap right away
   const now = Date.now();
   scanTooltip(fw, fh, now);                   // every tick (~0.5 s): hover prices
@@ -1407,7 +1534,7 @@ async function tick() {
     nextLocate = now + 10000;
     anchor = locate(ctx.getImageData(0, 0, fw, fh));
     if (!anchor) {                            // not at the current size: search all sizes (next frames)
-      search = { list: scaleCandidates(rw, rh), i: 0 };
+      search = { list: scaleJobs(rw, rh, !phasesDone), i: 0 };
       status("Looking for the EXP bar…");
       return;
     }
@@ -1875,7 +2002,7 @@ $("start").onclick = async () => {
   video = document.createElement("video");
   video.srcObject = stream; video.muted = true; video.play().catch(() => {});
   track.addEventListener("ended", stop);
-  anchor = null; nextLocate = 0; fails = 0; scale = null; search = null; fuzzyGlyphs = false; sessionStart = Date.now();
+  anchor = null; nextLocate = 0; fails = 0; scale = null; search = null; phasesDone = false; fuzzyGlyphs = false; sessionStart = Date.now();
   mapVotes = {}; titleVotes = {}; nextMapRead = 0; fillMapList(); resetUsed(); invEmpty = invView = null;
   T.reset(); MS.reset(); mesoAt = null; nextMesoScan = 0; idleFrom = lastMove = null; setPausedLook();
   ticker = startTicker();
@@ -2366,9 +2493,9 @@ function readImage(img) {
   let a = locate(ctx.getImageData(0, 0, canvas.width, canvas.height)), note = "";
   if (!a) {                                   // maybe drawn bigger than normal: try the sizes
     const W = img.naturalWidth, H = img.naturalHeight, keep = fuzzyGlyphs;
-    outer: for (const c of scaleCandidates(W, H).slice(1)) for (const smooth of [false, true]) {
-      const hit = tryScale(img, W, H, c, smooth);
-      if (hit) { a = hit.a; note = `\nThe game is drawn at ${Math.round(c.sx * 100)}% x ${Math.round(c.sy * 100)}% (${smooth ? "smooth" : "blocky"}); read shrunk back.`; break outer; }
+    for (const c of scaleJobs(W, H, true).slice(1)) {
+      const hit = tryScale(img, W, H, c);
+      if (hit) { a = hit.a; note = `\nThe game is drawn at ${Math.round(c.sx * 100)}% x ${Math.round(c.sy * 100)}% (${{ inv: "restored", near: "blocky", smooth: "smooth" }[c.mode]}); read shrunk back.`; break; }
     }
     if (!a) { fuzzyGlyphs = keep; return "EXP text not found in this picture, also not at bigger sizes.\nSize: " + W + " x " + H; }
   }
@@ -2376,7 +2503,7 @@ function readImage(img) {
   hud.hidden = false; hctx.putImageData(crop, 0, 0);
   const r = readAt(crop, a);
   const L = r.value != null ? levelOf(r.value, r.pct) : null;
-  fuzzyGlyphs = !!scale;
+  fuzzyGlyphs = !!scale && scale.fuzzy;
   return `Found the EXP text: status bar centre x ${a.cx}, text top y ${a.textTop} (picture ${canvas.width} x ${canvas.height}).${note}\n` +
          `Read: ${r.text}\nEXP ${r.value?.toLocaleString("en-US")}  ${r.pct}%  bar ${r.fill.toFixed(1)}%  level ${L ?? "?"}`;
 }
