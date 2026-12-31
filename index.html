@@ -768,6 +768,7 @@ const TGLYPHS = {
   "0|#....#/.#..#./....../..##../..##../....../.#..#./#....#": "x",
   "-3|#...#/#...#/#...#/#...#/.#.#./.#.#./.###./.###./..#../..#../#....": "y",
   "0|.##...##../##########/##########/.##...##../.##...##../.##...##../.##...##../..##...##./...#....#.": "tt",
+  "0|...#....../.##...##../##########/##########/.##...##../.##...##../.##...##../.##...##../.##....##./.##.....#.": "ft",
   "0|..##.../..###../..#.#../..#.#../.#...#./.#...#./.#####./#######/#.....#/#.....#": "A",
   "0|#.....#/.#...#./......./..###../...#.../...#.../..###../......./.#...#./#.....#": "X",
   "0|##....##/##....##/##....##/##....##/##....##/##....##/##....##/.#....#./.######./...##...": "U",
@@ -923,12 +924,18 @@ function matchName(read, names) {
   if (names.includes(t)) return t;
   if (read.known < 0.6 * read.total) return null;
   // Capital I and small l are the same shape in this font, so either may stand for the other.
-  const find = (s) => {
-    const re = new RegExp("^" + [...s].map(c => c === "?" ? ".{0,3}" : c === "l" || c === "I" ? "[lI]"
+  // A " is read as two ' marks.
+  const find = (s, loose) => {
+    const re = new RegExp("^" + [...(loose ? s.replace(/ /g, "") : s)].map(c => c === "?" ? ".{0,3}" : c === "l" || c === "I" ? "[lI]"
+      : loose && "ft".includes(c) ? "[ft]" : loose && "hn".includes(c) ? "[hn]"
       : c.replace(/[.*+^${}()|[\]\\]/g, "\\$&")).join("") + "$");
-    return names.filter(n => re.test(n));
+    return names.filter(n => re.test((loose ? n.replace(/ /g, "") : n).replace(/"/g, "''")));
   };
   let hits = find(t);
+  // Letters that touch ("ft") can be taken for a similar pair ("tt"): f/t and h/n may be swapped.
+  // A space before a "T" is narrow and can be missed ("RabbitTop"), so spaces don't count here either.
+  // It holds only if exactly one item fits.
+  if (!hits.length) hits = find(t, true);
   // The game adds "(F)" / "(M)" to gender-only gear ("Sapphire Fitted Mail (F)"); the price list
   // doesn't. Such a short last word that wasn't fully read is tried without it.
   const cut = t.match(/^(.*\S) (\S{1,4})$/);
